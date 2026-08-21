@@ -7,7 +7,7 @@ import { Toast } from '../components/common/Toast';
 import { useToast } from '../hooks/useToast';
 
 interface SetPasswordPageProps {
-  onComplete: () => void;
+  onComplete: (password: string) => void | Promise<void>;
   onLogoClick?: () => void;
 }
 
@@ -34,10 +34,14 @@ export const SetPasswordPage = ({ onComplete, onLogoClick }: SetPasswordPageProp
     }
     
     setIsLoading(true);
-    await new Promise(resolve => setTimeout(resolve, 500));
-    setIsLoading(false);
-    onComplete();
-    showToast('Password set successfully! Please login', 'success');
+    try {
+      await onComplete(newPassword);
+      showToast('Password set successfully! Please login', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'Failed to set password', 'error');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const passwordsMatch = newPassword && confirmPassword && newPassword === confirmPassword;

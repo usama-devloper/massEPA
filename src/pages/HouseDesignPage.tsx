@@ -13,6 +13,7 @@ import { Toast } from '../components/common/Toast';
 import { Step, UserRole } from '../types';
 import { useToast } from '../hooks/useToast';
 import { useLanguage } from '../context/LanguageContext';
+import { apiRequest } from '../services/api';
 import {
   translateUploadConstruction,
   translateUploadFloor,
@@ -457,7 +458,64 @@ export const HouseDesignPage = ({
     uploadedFilesRef.current = uploadedFiles;
   }, [uploadedFiles]);
 
+  const roomsHydratedRef = useRef(false);
+
+  // Hydrate exact room setup from PostgreSQL database on mount
   useEffect(() => {
+    let isMounted = true;
+    const fetchDatabaseRooms = async () => {
+      try {
+        const audits = await apiRequest('/api/audits', { method: 'GET' });
+        if (Array.isArray(audits) && audits.length > 0 && isMounted) {
+          const activeAudit = audits[0];
+          if (Array.isArray(activeAudit.rooms) && activeAudit.rooms.length > 0) {
+            const selRooms: Record<string, string[]> = {};
+            const custRooms: Record<string, string[]> = {};
+            const selCustRooms: Record<string, string[]> = {};
+
+            for (const r of activeAudit.rooms) {
+              const fk = String(r.floor_key || 'BG').trim();
+              const rn = String(r.room_name || '').trim();
+              const isCustom = r.is_custom === 1 || r.is_custom === true || r.is_custom === '1';
+              if (!fk || !rn) continue;
+
+              if (isCustom) {
+                if (!custRooms[fk]) custRooms[fk] = [];
+                if (!selCustRooms[fk]) selCustRooms[fk] = [];
+                if (!custRooms[fk].includes(rn)) custRooms[fk].push(rn);
+                if (!selCustRooms[fk].includes(rn)) selCustRooms[fk].push(rn);
+              } else {
+                if (!selRooms[fk]) selRooms[fk] = [];
+                if (!selRooms[fk].includes(rn)) selRooms[fk].push(rn);
+              }
+            }
+
+            setSelectedRooms(selRooms);
+            setCustomRooms(custRooms);
+            setSelectedCustomRooms(selCustRooms);
+            const allowedKeys = getDisplaySectionKeys(numberOfFloors, hasKelder, startFloorKey);
+            saveHouseDesignPageMetaToStorage({
+              ...sanitizeRoomMeta(
+                { selectedRooms: selRooms, customRooms: custRooms, selectedCustomRooms: selCustRooms, suppressedStandardRooms: {} },
+                allowedKeys,
+              ),
+              startFloorKey,
+            });
+          }
+        }
+      } catch (err) {
+        console.error('Failed to fetch rooms from database on mount:', err);
+      } finally {
+        if (isMounted) roomsHydratedRef.current = true;
+      }
+    };
+    void fetchDatabaseRooms();
+    return () => { isMounted = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!roomsHydratedRef.current) return;
+
     const timer = setTimeout(() => {
       const allowedKeys = getDisplaySectionKeys(numberOfFloors, hasKelder, startFloorKey);
       saveHouseDesignPageMetaToStorage({
@@ -471,6 +529,50 @@ export const HouseDesignPage = ({
 
     return () => clearTimeout(timer);
   }, [selectedRooms, customRooms, selectedCustomRooms, suppressedStandardRooms, numberOfFloors, hasKelder, startFloorKey]);
+
+  useEffect(() => {
+    if (!roomsHydratedRef.current) return;
+
+    const syncRoomsToAPI = async () => {
+      try {
+        const audits = await apiRequest('/api/audits', { method: 'GET' });
+        if (Array.isArray(audits) && audits.length > 0) {
+          const activeAudit = audits[0];
+          const allowedKeys = getDisplaySectionKeys(numberOfFloors, hasKelder, startFloorKey);
+          const sanitized = sanitizeRoomMeta(
+            { selectedRooms, customRooms, selectedCustomRooms, suppressedStandardRooms },
+            allowedKeys,
+          );
+
+          const payload = {
+            house_design: {
+              selectedRooms: sanitized.selectedRooms,
+              customRooms: sanitized.customRooms,
+              selectedCustomRooms: sanitized.selectedCustomRooms,
+              suppressedStandardRooms: sanitized.suppressedStandardRooms,
+              startFloorKey: startFloorKey,
+              numberOfFloors: numberOfFloors,
+              hasKelder: hasKelder,
+              hasFloorPlans: hasFloorPlans
+            }
+          };
+
+          await apiRequest(`/api/audits/${activeAudit.id}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(payload)
+          });
+        }
+      } catch (err) {
+        console.error('Failed to sync house design details to API:', err);
+      }
+    };
+
+    const t = setTimeout(syncRoomsToAPI, 1500);
+    return () => clearTimeout(t);
+  }, [selectedRooms, customRooms, selectedCustomRooms, suppressedStandardRooms, numberOfFloors, hasKelder, startFloorKey, hasFloorPlans]);
 
   useEffect(() => {
     if (!filesHydratedRef.current) return;
@@ -642,6 +744,24 @@ export const HouseDesignPage = ({
           setUploadedFiles((prev) => [...prev, ...newFiles]);
           showToast(t('upload.toast.filesUploaded', { count: files.length }), 'success');
         }
+
+        // Upload to backend API
+        try {
+          const audits = await apiRequest('/api/audits', { method: 'GET' });
+          if (Array.isArray(audits) && audits.length > 0) {
+            const activeAudit = audits[0];
+            for (const file of Array.from(files)) {
+              const formData = new FormData();
+              formData.append('file', file);
+              await apiRequest(`/api/audits/${activeAudit.id}/building-details/owner/upload`, {
+                method: 'POST',
+                body: formData
+              });
+            }
+          }
+        } catch (apiErr) {
+          console.error('Failed to upload floor plan to API:', apiErr);
+        }
       } catch {
         showToast(t('upload.toast.filesUploadFailed'), 'error');
       }
@@ -661,6 +781,24 @@ export const HouseDesignPage = ({
         } else {
           setUploadedFiles((prev) => [...prev, ...newFiles]);
           showToast(t('upload.toast.photoCaptured'), 'success');
+        }
+
+        // Upload to backend API
+        try {
+          const audits = await apiRequest('/api/audits', { method: 'GET' });
+          if (Array.isArray(audits) && audits.length > 0) {
+            const activeAudit = audits[0];
+            for (const file of Array.from(files)) {
+              const formData = new FormData();
+              formData.append('file', file);
+              await apiRequest(`/api/audits/${activeAudit.id}/building-details/owner/upload`, {
+                method: 'POST',
+                body: formData
+              });
+            }
+          }
+        } catch (apiErr) {
+          console.error('Failed to upload camera photo to API:', apiErr);
         }
       } catch {
         showToast(t('upload.toast.filesUploadFailed'), 'error');
@@ -788,6 +926,14 @@ export const HouseDesignPage = ({
             </button>
           </div>
         ))}
+        <button
+          type="button"
+          onClick={() => openMediaGuide('upload')}
+          className="flex h-10 w-10 flex-shrink-0 flex-col items-center justify-center rounded-md border border-dashed border-gray-300 bg-white text-gray-400 hover:border-primary hover:text-primary transition-all shadow-2xs"
+          title={t('upload.addMoreFloorPlans') || 'Plattegrond toevoegen'}
+        >
+          <Plus size={16} />
+        </button>
       </div>
     );
   };

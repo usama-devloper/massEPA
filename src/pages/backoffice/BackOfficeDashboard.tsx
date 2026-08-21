@@ -32,6 +32,13 @@ export const BackOfficeDashboard: React.FC<BackOfficeDashboardProps> = ({ data, 
   const getFlagsList = () => {
     const clientId = data?.clientId || 'default';
     
+    // 0. Inspector / Identificatie flags
+    let inspector: Record<string, any> = {};
+    try {
+      const saved = localStorage.getItem(`inspector_flags_${clientId}`);
+      if (saved) inspector = JSON.parse(saved);
+    } catch {}
+
     // 1. General flags
     let algemeen: Record<string, any> = {};
     try {
@@ -103,9 +110,9 @@ export const BackOfficeDashboard: React.FC<BackOfficeDashboardProps> = ({ data, 
       persoon: getTranslation('general.residentName', 'Naam bewoner', 'Resident name'),
       telefoon: getTranslation('general.phone', 'Telefoon', 'Phone'),
       email: getTranslation('general.email', 'E-mail', 'Email'),
-      adviseur: getTranslation('general.advisorName', 'Naam adviseur', 'Advisor name'),
-      certificaathouder: getTranslation('general.certificateHolder', 'Certificaathouder', 'Certificate holder'),
-      gebruiker: getTranslation('general.username', 'Gebruiker', 'Username'),
+      adviseur: getTranslation('general.advisorName', 'Inspector', 'Inspector'),
+      certificaathouder: getTranslation('general.certificateHolder', 'Certificate Number', 'Certificate Number'),
+      gebruiker: getTranslation('general.username', 'Certificate Holder', 'Certificate Holder'),
       opnamedatum: getTranslation('general.inspectionDate', 'Opnamedatum', 'Inspection date'),
       invoerdatum: getTranslation('general.entryDate', 'Invoerdatum', 'Entry date'),
       leidingdoorvoeren: getTranslation('general.pipePenetrations', 'Leidingdoorvoeren', 'Pipe penetrations'),
@@ -151,6 +158,7 @@ export const BackOfficeDashboard: React.FC<BackOfficeDashboardProps> = ({ data, 
         verwarmWaterzijdigIngeeregeld: { nl: 'Waterzijdig ingeregeld', en: 'Hydronically balanced' },
         verwarmHrKlasse: { nl: 'HR-klasse', en: 'HR class' },
         verwarmDistributietype: { nl: 'Distributietype', en: 'Distribution type' },
+        verwarmPower: { nl: 'Nominaal vermogen', en: 'Nominal power' },
 
         tapSysteem: { nl: 'Systeem type', en: 'System type' },
         tapMerkType: { nl: 'Merk & Type', en: 'Brand & Type' },
@@ -204,6 +212,33 @@ export const BackOfficeDashboard: React.FC<BackOfficeDashboardProps> = ({ data, 
       if (key.startsWith('zon') || key.endsWith('Zonne-panelen')) return 'Zonne-panelen';
       return 'Verwarming';
     };
+
+    // 0. Process inspector / identificatie
+    Object.entries(inspector).forEach(([key, color]) => {
+      if (color) {
+        let viewTarget = 'inspector';
+        let section = 'Inspector';
+        let rawKey = key;
+
+        if (key.startsWith('bewoner_')) {
+          viewTarget = 'bewoner';
+          section = 'Bewoner';
+          rawKey = key.substring(8);
+        } else if (key.startsWith('bid_')) {
+          viewTarget = 'bidIntern';
+          section = 'BID Intern';
+          rawKey = key.substring(4);
+        }
+
+        items.push({
+          id: `inspector-${key}`,
+          label: generalKeyLabels[rawKey] || generalKeyLabels[key] || key,
+          section,
+          viewTarget,
+          color
+        });
+      }
+    });
 
     // 1. Process general
     Object.entries(algemeen).forEach(([key, color]) => {

@@ -33,6 +33,11 @@ export interface FormData {
   phoneNumber: string;
   email: string;
   address: string;
+  straatnaam: string;
+  houseNumber: string;
+  toev: string;
+  postcode: string;
+  woonplaats: string;
   companyName?: string;
   advisorName?: string;
   certificaathouder?: string;

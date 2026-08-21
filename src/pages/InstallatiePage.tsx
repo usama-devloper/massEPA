@@ -15,6 +15,7 @@ import { Toast } from '../components/common/Toast';
 import { Step, UserRole } from '../types';
 import { useToast } from '../hooks/useToast';
 import { useLanguage } from '../context/LanguageContext';
+import { apiRequest } from '../services/api';
 import {
   loadInstallatieFromStorage,
   saveInstallatieToStorage,
@@ -658,6 +659,100 @@ export const InstallatiePage = ({
     otherCoolingRoom,
     coolingGeneratorType,
     coolingEmissionSystem,
+  ]);
+
+  useEffect(() => {
+    const syncInstallationsToAPI = async () => {
+      try {
+        const audits = await apiRequest('/api/audits', { method: 'GET' });
+        if (Array.isArray(audits) && audits.length > 0) {
+          const activeAudit = audits[0];
+          const payload = {
+            verwarming: {
+              heating_system_type: heatingSystemType,
+              heating_location: heatingLocation,
+              other_heating_location: otherHeatingLocation,
+              systeem: 'Individueel',
+              merk_type: heatingSystemType,
+              afgiftesysteem: emissionSystemType,
+              regeling: controlType
+            },
+            ventilatie: {
+              ventilation_type: ventilationType,
+              ventilation_co2: ventilationCo2 ? 'Ja' : 'Nee',
+              ventilatie_sensor_locations: JSON.stringify(ventSensorsByFloor),
+              other_ventilatie_text: otherVentilatieText,
+              systeem: ventilationType === 'mechanical' ? 'Mechanische ventilatie' : 'Natuurlijke ventilatie',
+              merk_type: ventilationOpwekker || otherVentilationOpwekker
+            },
+            tapwater: {
+              heating_same_as_water: heatingSameAsWater ? 'Ja' : 'Nee',
+              tap_water_generator: tapWaterGenerator,
+              tap_water_device: tapWaterDevice,
+              tap_water_location: tapWaterLocation,
+              tap_water_custom_location: tapWaterCustomLocation,
+              systeem: 'Individueel'
+            },
+            koeling: {
+              active_cooling: activeCooling ? 'Ja' : 'Nee',
+              cooling_locations: JSON.stringify(coolRoomsByFloor),
+              other_cooling_room: otherCoolingRoom,
+              cooling_generator_type: coolingGeneratorType,
+              cooling_emission_system: coolingEmissionSystem,
+              systeem: activeCooling ? 'Individueel' : 'Nee'
+            },
+            zonnepanelen: {
+              solar_panels: solarPanels ? 'Ja' : 'Nee',
+              solar_panel_count: solarPanelCount,
+              solar_tilt_angle: solarTiltAngle,
+              solar_integration: solarIntegration,
+              aantal: solarPanelCount,
+              hellingshook: solarTiltAngle,
+              bouwintegratie: solarIntegration
+            }
+          };
+
+          await apiRequest(`/api/audits/${activeAudit.id}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(payload),
+          });
+        }
+      } catch (err) {
+        console.error('Failed to sync installation details to API:', err);
+      }
+    };
+
+    const timer = setTimeout(syncInstallationsToAPI, 1500);
+    return () => clearTimeout(timer);
+  }, [
+    heatingSystemType,
+    heatingLocation,
+    otherHeatingLocation,
+    emissionSystemType,
+    controlType,
+    ventilationType,
+    ventilationCo2,
+    ventilationOpwekker,
+    otherVentilationOpwekker,
+    ventSensorsByFloor,
+    otherVentilatieText,
+    heatingSameAsWater,
+    tapWaterGenerator,
+    tapWaterDevice,
+    tapWaterLocation,
+    tapWaterCustomLocation,
+    activeCooling,
+    coolRoomsByFloor,
+    otherCoolingRoom,
+    coolingGeneratorType,
+    coolingEmissionSystem,
+    solarPanels,
+    solarPanelCount,
+    solarTiltAngle,
+    solarIntegration
   ]);
 
   const handleContinue = () => {

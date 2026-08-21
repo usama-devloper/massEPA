@@ -25,6 +25,11 @@ type ProfileUpdateRequestModalProps = {
     phoneNumber: string;
     email: string;
     address: string;
+    straatnaam?: string;
+    houseNumber?: string;
+    toev?: string;
+    postcode?: string;
+    woonplaats?: string;
   };
 };
 
@@ -37,7 +42,11 @@ function buildInitialForm(userData: ProfileUpdateRequestModalProps['userData']):
     fullName: userData.fullName.trim() || DEFAULT_BEOWNER_PROFILE.fullName,
     phoneNumber: userData.phoneNumber.trim() || DEFAULT_BEOWNER_PROFILE.phoneNumber,
     email: userData.email,
-    ...addressParts,
+    straatnaam: userData.straatnaam || addressParts.straatnaam,
+    houseNumber: userData.houseNumber || addressParts.houseNumber,
+    toev: userData.toev !== undefined ? userData.toev : addressParts.toev,
+    postcode: userData.postcode || addressParts.postcode,
+    woonplaats: userData.woonplaats || addressParts.woonplaats,
   };
 }
 

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { CollapsibleSection, FieldGroup, AppInputField, AppTextAreaField } from '../../components/ui/BackOfficeUI';
 import { InspectionData, ConstructionRow, KozijnRow as BaseKozijnRow } from './backofficeTypes';
 import { Plus, Trash2, Copy, Image, Camera, X, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -13,6 +13,10 @@ import { PhotoViewerModal } from '../../components/common/PhotoViewerModal';
 import { slidesFromUrls } from '../../utils/photoViewer';
 import { AppFlagPicker } from '../../components/common/AppFlagPicker';
 import { AppModal } from '../../components/common/AppModal';
+import { GlobalPhotoSelectorModal } from '../../components/common/GlobalPhotoSelectorModal';
+import { KozijnEditModal } from '../../components/common/KozijnEditModal';
+import { DataTable } from '../../components/common/DataTable';
+import { apiRequest, getPhotoDisplayUrl } from '../../services/api';
 
 // Extend the imported KozijnRow type to safely include custom dynamic properties
 interface KozijnRow extends BaseKozijnRow {
@@ -45,7 +49,21 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
   const [lightboxTitle, setLightboxTitle] = useState<string>('');
   const [lightboxPhotos, setLightboxPhotos] = useState<string[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState<number>(0);
+  const [globalPhotoModalOpen, setGlobalPhotoModalOpen] = useState(false);
+  const [globalUploadContext, setGlobalUploadContext] = useState<{ id: string, source: 'table' | 'modal' | 'editingRow', category?: string } | null>(null);
+  const globalFileInputRef = useRef<HTMLInputElement>(null);
   const [editingRow, setEditingRow] = useState<ConstructionRow | null>(null);
+
+  const handleGlobalUploadAction = (capture: boolean) => {
+    if (globalFileInputRef.current) {
+      if (capture) {
+        globalFileInputRef.current.setAttribute('capture', 'environment');
+      } else {
+        globalFileInputRef.current.removeAttribute('capture');
+      }
+      globalFileInputRef.current.click();
+    }
+  };
 
   const openLightbox = (photos: string[], index: number, title: string) => {
     setLightboxPhotos(photos);
@@ -62,8 +80,8 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
     try {
       const constructieFlags: Record<string, string> = {};
       data.constructies?.forEach(c => {
-        if (c.flag) {
-          constructieFlags[c.id] = c.flag;
+        if (c.field_flags) {
+          constructieFlags[c.id] = c.field_flags;
         }
       });
       localStorage.setItem(`constructie_flags_${data.clientId || 'default'}`, JSON.stringify(constructieFlags));
@@ -107,9 +125,16 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
       invoer: 'Beslisschema',
       isolatie: 'Yes',
       area: '0.00',
-      rc: '0.0',
       dakType: activeTab === 'Dak' ? 'Hellend dak' : undefined,
     };
+    
+    // Pre-populate default values
+    if (activeTab === 'Deur' || activeTab === 'Raam' || activeTab === 'Paneel') {
+      newRow.uWaarde = getCalculatedUValue(newRow);
+    } else {
+      newRow.rc = getCalculatedRcValue(newRow);
+    }
+    
     setEditingRow(newRow);
   };
 
@@ -144,17 +169,6 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
 
   const handleSave = (updatedRow: ConstructionRow) => {
     let finalRow = { ...updatedRow };
-    if (finalRow.invoer === 'Beslisschema') {
-      if (finalRow.type === 'Deur' || finalRow.type === 'Raam' || finalRow.type === 'Paneel') {
-        if (!finalRow.uWaarde) {
-          finalRow.uWaarde = getCalculatedUValue(finalRow);
-        }
-      } else {
-        if (!finalRow.rc) {
-          finalRow.rc = getCalculatedRcValue(finalRow);
-        }
-      }
-    }
     const exists = allConstructies.some(r => r.id === finalRow.id);
     if (exists) {
       onChange(allConstructies.map(r => r.id === finalRow.id ? finalRow : r));
@@ -203,7 +217,7 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
   };
 
   const handleUpdateFlag = (row: ConstructionRow, val: 'red' | 'yellow' | 'green' | undefined) => {
-    onChange(allConstructies.map(r => r.id === row.id ? { ...r, flag: val } : r));
+    onChange(allConstructies.map(r => r.id === row.id ? { ...r, field_flags: val } : r));
   };
 
   const currentRows = constructies.filter(r => r.type === activeTab);
@@ -491,7 +505,7 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
                   <td className="px-4 py-3.5 text-center bg-white group-hover:bg-primary/5 min-w-[96px] w-24" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center justify-center w-full">
                       <AppFlagPicker
-                        value={row.flag}
+                        value={row.field_flags}
                         onChange={(val) => handleUpdateFlag(row, val)}
                         size="sm"
                       />
@@ -637,7 +651,7 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
             )}
 
             {/* Isolatie keuze */}
-            {editingRow.type !== 'Deur' && (
+            {editingRow.type !== 'Raam' && (
               <div>
                 <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">Insulation present</label>
                 <LocalSelect
@@ -652,7 +666,7 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
             )}
 
             {/* Dikte (conditional) */}
-            {editingRow.isolatie === 'Ja' && (
+            {editingRow.isolatie === 'Ja' && editingRow.type !== 'Deur' && (
               <div>
                 <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('structural.thickness')}</label>
                 <AppInputField
@@ -681,8 +695,8 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
             <div>
               <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('structural.flagStatus')}</label>
               <AppFlagPicker
-                value={editingRow.flag}
-                onChange={(val) => setEditingRow({ ...editingRow, flag: val || undefined })}
+                value={editingRow.field_flags}
+                onChange={(val) => setEditingRow({ ...editingRow, field_flags: val || undefined })}
               />
             </div>
 
@@ -731,44 +745,13 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
                         {t('structural.photo')} {allPhotos.length > 0 ? `(${allPhotos.length})` : ''}
                       </label>
                       <div>
-                        <input
-                          type="file"
-                          id="modal-constructie-photo-upload-multi"
-                          className="hidden"
-                          accept="image/*"
-                          multiple
-                          onChange={(e) => {
-                            const files = Array.from(e.target.files || []);
-                            if (files.length === 0) return;
-
-                            let loaded = 0;
-                            const newPhotos: string[] = [];
-                            files.forEach((file) => {
-                              const reader = new FileReader();
-                              reader.onload = (re) => {
-                                newPhotos.push(re.target?.result as string);
-                                loaded++;
-                                if (loaded === files.length) {
-                                  const currentPhotos = editingRow.photos || [];
-                                  if (editingRow.photoUrl && !currentPhotos.includes(editingRow.photoUrl)) currentPhotos.push(editingRow.photoUrl);
-                                  const merged = [...currentPhotos, ...newPhotos];
-                                  setEditingRow({
-                                    ...editingRow,
-                                    photos: merged,
-                                    photoUrl: merged[0],
-                                    photoTag: merged.length > 0 ? `[${editingRow.type}] ${editingRow.naam}` : undefined
-                                  });
-                                }
-                              };
-                              reader.readAsDataURL(file);
-                            });
-                            e.target.value = '';
-                          }}
-                        />
                         <button
                           type="button"
                           className="flex items-center gap-1 px-2.5 py-1 bg-white border border-outline-variant/15 hover:border-primary/40 hover:bg-primary/5 text-on-surface-variant/70 hover:text-primary text-[10px] font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer shadow-xs active:scale-[0.98]"
-                          onClick={() => document.getElementById('modal-constructie-photo-upload-multi')?.click()}
+                          onClick={() => {
+                            setGlobalUploadContext({ id: editingRow.id, source: 'editingRow', category: editingRow.type });
+                            setGlobalPhotoModalOpen(true);
+                          }}
                         >
                           <Camera size={11} />
                           Voeg foto toe
@@ -777,14 +760,18 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
                     </div>
 
                     {allPhotos.length === 0 ? (
-                      <div
-                        className="border border-dashed border-outline-variant/30 rounded-xl p-6 flex flex-col items-center justify-center text-center bg-gray-50 hover:bg-gray-100/50 transition-colors cursor-pointer"
-                        onClick={() => document.getElementById('modal-constructie-photo-upload-multi')?.click()}
+                      <button
+                        type="button"
+                        className="w-full border border-dashed border-outline-variant/30 rounded-xl p-6 flex flex-col items-center justify-center text-center bg-gray-50 hover:bg-gray-100/50 transition-colors cursor-pointer"
+                        onClick={() => {
+                          setGlobalUploadContext({ id: editingRow.id, source: 'editingRow', category: editingRow.type });
+                          setGlobalPhotoModalOpen(true);
+                        }}
                       >
-                        <Camera size={22} className="text-on-surface-variant/30 mb-2" />
-                        <p className="text-[10px] text-on-surface-variant/50 font-medium">Klik om foto's toe te voegen</p>
-                        <p className="text-[9px] text-on-surface-variant/35 mt-0.5">Meerdere foto's tegelijk selecteren mogelijk</p>
-                      </div>
+                        <Camera size={22} className="text-on-surface-variant/30 mb-2 pointer-events-none" />
+                        <p className="text-[10px] text-on-surface-variant/50 font-medium pointer-events-none">Klik om foto's toe te voegen</p>
+                        <p className="text-[9px] text-on-surface-variant/35 mt-0.5 pointer-events-none">Meerdere foto's tegelijk selecteren mogelijk</p>
+                      </button>
                     ) : (
                       <div className="grid grid-cols-3 gap-2">
                         {allPhotos.map((url, idx) => (
@@ -807,7 +794,7 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
                                   photoTag: next.length > 0 ? `[${editingRow.type}] ${editingRow.naam}` : undefined
                                 });
                               }}
-                              className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-red-600 text-white rounded-md opacity-100 lg:opacity-0 lg:group-hover/photo:opacity-100 transition-all cursor-pointer"
+                              className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-red-600 text-white rounded-md opacity-100 transition-all cursor-pointer"
                               title="Verwijder foto"
                             >
                               <Trash2 size={10} />
@@ -837,6 +824,88 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
         onNext={() => setLightboxIndex(i => (i + 1) % lightboxPhotos.length)}
         zIndexClassName="z-[99999]"
       />
+
+      <GlobalPhotoSelectorModal
+        isOpen={globalPhotoModalOpen}
+        onClose={() => setGlobalPhotoModalOpen(false)}
+        data={data!}
+        title={`Media Bibliotheek (${globalUploadContext?.category || 'Constructie'})`}
+        photoCategory={undefined}
+        initialPhotoUrls={editingRow ? [...(editingRow.photos || []), ...(editingRow.photoUrl ? [editingRow.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i) : []}
+        onSelect={async (photoUrls) => {
+          if (!globalUploadContext) return;
+          const newPhotos = photoUrls || [];
+          const newPhotoUrl = newPhotos.length > 0 ? newPhotos[0] : '';
+          if (editingRow) {
+            const currentPhotos = [...(editingRow.photos || []), ...(editingRow.photoUrl ? [editingRow.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i);
+            const selectedPhotoRecords = data.photos?.filter(photo => newPhotos.some(url => getPhotoDisplayUrl(photo.file_url || photo.url) === url)) || [];
+            const removedPhotoRecords = data.photos?.filter(photo => currentPhotos.some(url => getPhotoDisplayUrl(photo.file_url || photo.url) === url) && !newPhotos.some(url => getPhotoDisplayUrl(photo.file_url || photo.url) === url)) || [];
+            await Promise.all([
+              ...selectedPhotoRecords.map(photo => apiRequest(`/api/photos/${photo.id}/link`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ scope: 'structural', category: editingRow.type, constructie_id: editingRow.id })
+              })),
+              ...removedPhotoRecords.map(photo => apiRequest(`/api/photos/${photo.id}/link`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ scope: '', category: '', constructie_id: '' })
+              }))
+            ]);
+            setEditingRow({ ...editingRow, photos: newPhotos, photoUrl: newPhotoUrl, photoTag: newPhotoUrl ? `[${editingRow.type}] ${editingRow.naam}` : undefined });
+          }
+        }}
+        onUpload={handleGlobalUploadAction}
+      />
+      <input
+        type="file"
+        ref={globalFileInputRef}
+        multiple
+        accept="image/*"
+        className="hidden"
+        onChange={async (e) => {
+          const files = Array.from(e.target.files || []);
+          if (files.length === 0 || !globalUploadContext) return;
+          const { id, source } = globalUploadContext;
+          
+          let targetPhotos: string[] = [];
+          if (source === 'editingRow' && editingRow && editingRow.id === id) {
+            targetPhotos = [...(editingRow.photos || []), ...(editingRow.photoUrl ? [editingRow.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i);
+          }
+          
+          const uploadPromises = files.map(async (file) => {
+            try {
+              const formData = new FormData();
+              formData.append('file', file);
+              formData.append('scope', 'structural');
+              formData.append('category', editingRow?.type || 'Constructie');
+              if (editingRow) {
+                formData.append('constructie_id', editingRow.id);
+              }
+              const response = await apiRequest(`/api/audits/${data.id}/photos`, {
+                method: 'POST',
+                body: formData
+              });
+              return response?.file_url ? getPhotoDisplayUrl(response.file_url) : null;
+            } catch (err) {
+              console.error('Upload failed:', err);
+              return null;
+            }
+          });
+          
+          const uploadedUrls = (await Promise.all(uploadPromises)).filter(Boolean) as string[];
+          if (source === 'editingRow' && editingRow && editingRow.id === id) {
+            const merged = [...targetPhotos, ...uploadedUrls];
+            setEditingRow({
+              ...editingRow,
+              photos: merged,
+              photoUrl: merged[0],
+              photoTag: merged.length > 0 ? `[${editingRow.type}] ${editingRow.naam}` : undefined
+            });
+          }
+          e.target.value = '';
+        }}
+      />
     </div>
   );
 };
@@ -850,10 +919,70 @@ interface KozijnViewProps {
   constructies: ConstructionRow[];
   onChange: (rows: KozijnRow[]) => void;
 }
-
 export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, constructies, onChange }) => {
   const { t } = useLanguage();
   const [editingKozijn, setEditingKozijn] = useState<KozijnRow | null>(null);
+
+  const [globalPhotoModalOpen, setGlobalPhotoModalOpen] = useState(false);
+  const [globalUploadContext, setGlobalUploadContext] = useState<{ id: string, source: 'table' | 'modal' } | null>(null);
+  const globalFileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleGlobalUploadAction = (capture: boolean) => {
+    if (globalFileInputRef.current) {
+      if (capture) {
+        globalFileInputRef.current.setAttribute('capture', 'environment');
+      } else {
+        globalFileInputRef.current.removeAttribute('capture');
+      }
+      globalFileInputRef.current.click();
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !globalUploadContext) return;
+    
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const rawDataUrl = event.target?.result as string;
+      const img = new window.Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let width = img.width;
+        let height = img.height;
+        const MAX_SIZE = 1200;
+        if (width > height && width > MAX_SIZE) {
+          height *= MAX_SIZE / width;
+          width = MAX_SIZE;
+        } else if (height > MAX_SIZE) {
+          width *= MAX_SIZE / height;
+          height = MAX_SIZE;
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+        
+        const { id, source } = globalUploadContext;
+        if (source === 'table') {
+          onChange(kozijnen.map(r => r.id === id ? { ...r, photos: [...(r.photos || []), dataUrl].filter((p, i, arr) => arr.indexOf(p) === i), photoUrl: dataUrl } : r));
+        } else if (source === 'modal' && editingKozijn && editingKozijn.id === id) {
+          setEditingKozijn({
+            ...editingKozijn,
+            photos: [...(editingKozijn.photos || []), dataUrl].filter((p, i, arr) => arr.indexOf(p) === i),
+            photoUrl: dataUrl
+          });
+        }
+      };
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+    if (globalFileInputRef.current) {
+      globalFileInputRef.current.value = '';
+    }
+  };
 
   // Lightbox state
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
@@ -922,7 +1051,7 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
   const gevelOptions = ['Voorgevel', 'Achtergevel', 'Linkergevel', 'Rechtergevel', 'Dak'];
 
   const handleAdd = () => {
-    setEditingKozijn({ id: `k-${Date.now()}`, gevel: 'Voorgevel', naam: 'Nieuw kozijn', width: '', height: '', area: '', constructieId: '' });
+    setEditingKozijn({ id: `k-${Date.now()}`, gevel: '', naam: 'Nieuw kozijn', width: '', height: '', area: '', constructieId: '' });
   };
 
   const calcArea = (w: string, h: string) => {
@@ -931,7 +1060,7 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
   };
 
   const handleSave = (row: KozijnRow) => {
-    const saved = { ...row, area: calcArea(row.width, row.height) || row.area };
+    const saved = { ...row };
     const exists = kozijnen.some(r => r.id === saved.id);
     onChange(exists ? kozijnen.map(r => r.id === saved.id ? saved : r) : [...kozijnen, saved]);
     setEditingKozijn(null);
@@ -942,6 +1071,13 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
 
   return (
     <div className="flex flex-col gap-4 animate-in fade-in slide-in-from-bottom-4 duration-500 overflow-hidden h-full max-w-7xl">
+      <input
+        type="file"
+        ref={globalFileInputRef}
+        onChange={handleFileChange}
+        accept="image/*"
+        className="hidden"
+      />
       <div className="pb-2 flex items-center justify-between shrink-0">
         <h1 className="text-3xl font-black text-on-background tracking-tight">{t('kozijn.title')}</h1>
       </div>
@@ -949,40 +1085,40 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
         <div className="p-4 border-b border-outline-variant/10 flex items-center justify-between bg-gray-50 shrink-0">
           <div className="flex items-center gap-2"></div>
           <button type="button" onClick={handleAdd}
-            className="flex items-center gap-1.5 bg-primary hover:bg-primary-dark text-white text-xs font-black px-4 py-2 rounded-xl transition-all shadow-sm cursor-pointer uppercase tracking-wider active:scale-[0.98]">
+            className="flex items-center gap-1.5 bg-primary hover:bg-primary-dark text-white text-[10px] font-black px-3 py-1.5 rounded-xl transition-all shadow-sm cursor-pointer uppercase tracking-wider active:scale-[0.98]">
             <Plus size={14} /> {t('kozijn.addKozijn')}
           </button>
         </div>
         <div className="flex-1 overflow-auto">
-          <table className="w-full min-w-[1000px] text-left border-collapse border-spacing-0">
-            <thead className="sticky top-0 z-20">
-              <tr className="bg-gray-50 border-b border-outline-variant/10">
-                <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 bg-gray-50 uppercase tracking-wider min-w-[180px]">{t('kozijn.naam')}</th>
-                <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('nav.gevel')}</th>
-                <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider text-center">{t('kozijn.width')}</th>
-                <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider text-center">{t('kozijn.height')}</th>
-                <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider text-center">{t('kozijn.area')}</th>
-                <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('kozijn.constructie')}</th>
-                <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-20 text-center uppercase tracking-wider">{t('structural.photo') || 'Photo'}</th>
-                <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-20 text-center uppercase tracking-wider">{t('structural.flagStatus')}</th>
-                <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-16 text-center bg-gray-50 uppercase tracking-wider">{t('kozijn.action')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-variant/5">
+          <DataTable minWidth="1000px">
+            <DataTable.Head className="sticky top-0 z-20">
+              <DataTable.Row className="bg-gray-50 border-b border-outline-variant/10">
+                <DataTable.HeaderCell className="bg-gray-50 min-w-[180px]">{t('kozijn.naam')}</DataTable.HeaderCell>
+                <DataTable.HeaderCell>{t('nav.gevel')}</DataTable.HeaderCell>
+                <DataTable.HeaderCell className="text-center">{t('kozijn.width')}</DataTable.HeaderCell>
+                <DataTable.HeaderCell className="text-center">{t('kozijn.height')}</DataTable.HeaderCell>
+                <DataTable.HeaderCell className="text-center">{t('kozijn.area')}</DataTable.HeaderCell>
+                <DataTable.HeaderCell>{t('kozijn.constructie')}</DataTable.HeaderCell>
+                <DataTable.HeaderCell className="w-20 text-center">{t('structural.photo') || 'Photo'}</DataTable.HeaderCell>
+                <DataTable.HeaderCell className="w-20 text-center">{t('structural.flagStatus')}</DataTable.HeaderCell>
+                <DataTable.HeaderCell className="w-16 text-center bg-gray-50">{t('kozijn.action')}</DataTable.HeaderCell>
+              </DataTable.Row>
+            </DataTable.Head>
+            <DataTable.Body>
               {kozijnen.length === 0 && (
-                <tr><td colSpan={8} className="px-4 py-12 text-center text-xs text-on-surface-variant/40 font-bold uppercase tracking-wider">{t('kozijn.emptyList')}</td></tr>
+                <DataTable.Row><DataTable.Cell colSpan={8} className="text-center font-bold uppercase tracking-wider text-on-surface-variant/40 py-12">{t('kozijn.emptyList')}</DataTable.Cell></DataTable.Row>
               )}
               {kozijnen.map((row) => {
                 const linked = constructies.find(c => c.id === row.constructieId);
                 return (
-                  <tr key={row.id} className="hover:bg-primary/5 cursor-pointer group transition-colors select-none text-xs" onClick={() => setEditingKozijn(row)}>
-                    <td className="px-4 py-3.5 bg-white group-hover:bg-primary/5 text-on-surface-variant/80">{row.naam}</td>
-                    <td className="px-4 py-3.5 font-semibold text-on-surface-variant">{row.gevel}</td>
-                    <td className="px-4 py-3.5 text-right font-semibold text-on-surface-variant">{row.width || '-'}</td>
-                    <td className="px-4 py-3.5 text-right font-semibold text-on-surface-variant">{row.height || '-'}</td>
-                    <td className="px-4 py-3.5 text-right font-semibold text-on-surface-variant font-mono">{row.area || '-'}</td>
-                    <td className="px-4 py-3.5 font-semibold text-on-surface-variant">{linked ? linked.naam : <span className="text-on-surface-variant/40 italic font-bold">Geen constructie gekoppeld</span>}</td>
-                    <td className="px-4 py-3.5 text-center bg-white group-hover:bg-primary/5 w-20" onClick={e => e.stopPropagation()}>
+                  <DataTable.Row key={row.id} className="cursor-pointer" onClick={() => setEditingKozijn(row)}>
+                    <DataTable.Cell>{row.naam}</DataTable.Cell>
+                    <DataTable.Cell>{row.gevel}</DataTable.Cell>
+                    <DataTable.Cell className="text-right">{row.width || '-'}</DataTable.Cell>
+                    <DataTable.Cell className="text-right">{row.height || '-'}</DataTable.Cell>
+                    <DataTable.Cell className="text-right font-mono">{row.area || '-'}</DataTable.Cell>
+                    <DataTable.Cell>{linked ? linked.naam : <span className="text-on-surface-variant/40 italic font-bold">Geen constructie gekoppeld</span>}</DataTable.Cell>
+                    <DataTable.Cell className="text-center w-20" onClick={e => e.stopPropagation()}>
                       {(() => {
                         const allPhotos = [
                           ...(row.photos || []),
@@ -1010,41 +1146,23 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
                           );
                         }
                         return (
-                          <label className="flex flex-col items-center justify-center gap-1 cursor-pointer group/upload h-8">
+                          <button
+                            type="button"
+                            className="flex flex-col items-center justify-center gap-1 cursor-pointer group/upload h-8 bg-transparent border-none w-full"
+                            onClick={() => {
+                              setGlobalUploadContext({ id: row.id, source: 'table' });
+                              setGlobalPhotoModalOpen(true);
+                            }}
+                          >
                             <Camera size={14} className="text-on-surface-variant/40 group-hover/upload:text-primary transition-colors" />
                             <span className="text-[8px] font-black uppercase text-on-surface-variant/40 group-hover/upload:text-primary tracking-wider transition-colors">
                               Upload
                             </span>
-                            <input
-                              type="file"
-                              className="hidden"
-                              accept="image/*"
-                              multiple
-                              onChange={(e) => {
-                                const files = Array.from(e.target.files || []);
-                                if (files.length === 0) return;
-                                let loaded = 0;
-                                const newPhotos: string[] = [];
-                                files.forEach((file) => {
-                                  const reader = new FileReader();
-                                  reader.onload = (re) => {
-                                    newPhotos.push(re.target?.result as string);
-                                    loaded++;
-                                    if (loaded === files.length) {
-                                      const merged = [...(row.photos || []), ...newPhotos];
-                                      onChange(kozijnen.map(r => r.id === row.id ? { ...r, photos: merged, photoUrl: merged[0] } : r));
-                                    }
-                                  };
-                                  reader.readAsDataURL(file);
-                                });
-                                e.target.value = '';
-                              }}
-                            />
-                          </label>
+                          </button>
                         );
                       })()}
-                    </td>
-                    <td className="px-4 py-3.5 text-center bg-white group-hover:bg-primary/5 w-24" onClick={e => e.stopPropagation()}>
+                    </DataTable.Cell>
+                    <DataTable.Cell className="text-center w-24" onClick={e => e.stopPropagation()}>
                       <div className="flex items-center gap-0.5 w-16 h-[12px] bg-slate-100 border border-slate-200 rounded-[4px] overflow-hidden p-[1px] gap-[1px] shadow-xs mx-auto">
                         <button
                           type="button"
@@ -1067,8 +1185,8 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
                           title="Verified / Correct"
                         />
                       </div>
-                    </td>
-                    <td className="px-4 py-3.5 text-center bg-white group-hover:bg-primary/5 w-16" onClick={e => e.stopPropagation()}>
+                    </DataTable.Cell>
+                    <DataTable.Cell className="text-center w-16" onClick={e => e.stopPropagation()}>
                       <div className="flex items-center justify-center gap-1.5">
                         <button type="button" onClick={() => {
                           const uniqueName = getUniqueCopyName(row.naam, kozijnen.map(k => k.naam), ` (${t('kozijn.kopie', { defaultValue: 'Kopie' })})`);
@@ -1076,161 +1194,65 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
                         }} className="p-1.5 text-on-surface-variant/40 hover:text-primary hover:bg-primary/10 rounded-lg transition-colors cursor-pointer"><Copy size={13} /></button>
                         <button type="button" onClick={() => onChange(kozijnen.filter(r => r.id !== row.id))} className="p-1.5 text-on-surface-variant/40 hover:text-red-500 hover:bg-red-55 rounded-lg transition-colors cursor-pointer"><Trash2 size={13} /></button>
                       </div>
-                    </td>
-                  </tr>
+                    </DataTable.Cell>
+                  </DataTable.Row>
                 );
               })}
-            </tbody>
-          </table>
+            </DataTable.Body>
+          </DataTable>
         </div>
       </div>
 
-      <AppModal
+      <KozijnEditModal
         isOpen={editingKozijn !== null}
         onClose={() => setEditingKozijn(null)}
-        onSave={() => handleSave(editingKozijn)}
-        title={editingKozijn ? (kozijnen.some(r => r.id === editingKozijn.id) ? t('kozijn.editKozijn') : t('kozijn.newKozijn')) : ''}
-        saveLabel={t('common.save')}
-        cancelLabel={t('common.cancel')}
-      >
-        {editingKozijn && (
-          <div className="space-y-4">
-            <div>
-              <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('kozijn.naam')}</label>
-              <AppInputField value={editingKozijn.naam} onChange={e => setEditingKozijn({ ...editingKozijn, naam: e.target.value })} />
-            </div>
+        onSave={handleSave}
+        initialRow={editingKozijn}
+        data={data}
+        flagKey={editingKozijn ? `library_${editingKozijn.id}` : undefined}
+        onFlagChange={(key, val) => editingKozijn && toggleFlag(editingKozijn.id, val)}
+      />
 
-            {/* Vlag / Status */}
-            <div>
-              <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">
-                {t('structural.flagStatus')}
-              </label>
-              <AppFlagPicker
-                value={flags[editingKozijn.id]}
-                onChange={(val) => toggleFlag(editingKozijn.id, val)}
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('kozijn.gevelOrLocation')}</label>
-              <LocalSelect className={selectCls} value={editingKozijn.gevel} onChange={(e: any) => setEditingKozijn({ ...editingKozijn, gevel: e.target.value })}>
-                {gevelOptions.map(g => <option key={g} value={g}>{g}</option>)}
-              </LocalSelect>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('kozijn.width')}</label>
-                <AppInputField type="number" step="0.01" className="font-mono" value={editingKozijn.width} onChange={e => setEditingKozijn({ ...editingKozijn, width: e.target.value })} placeholder="0.00" />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('kozijn.height')}</label>
-                <AppInputField type="number" step="0.01" className="font-mono" value={editingKozijn.height} onChange={e => setEditingKozijn({ ...editingKozijn, height: e.target.value })} placeholder="0.00" />
-              </div>
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('kozijn.areaAutoCalculated')}</label>
-              <AppInputField readOnly className="bg-gray-50 border border-outline-variant/10 font-mono font-black text-primary" value={calcArea(editingKozijn.width, editingKozijn.height) || editingKozijn.area || ''} />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('kozijn.connectToElement')}</label>
-              <LocalSelect className={selectCls} value={editingKozijn.constructieId} onChange={(e: any) => setEditingKozijn({ ...editingKozijn, constructieId: e.target.value })}>
-                <option value="">— {t('kozijn.noConnection')} —</option>
-                {constructies.filter(c => ['Gevel', 'Dak', 'Raam', 'Paneel'].includes(c.type)).map(c => (
-                  <option key={c.id} value={c.id}>[{c.type}] {c.naam}</option>
-                ))}
-              </LocalSelect>
-            </div>
-
-            {/* Photos inside Popup */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider">
-                  {t('structural.photo') || 'Photo'}
-                </label>
-                <label className="flex items-center gap-1.5 px-3 py-1 bg-gray-100 hover:bg-gray-200 text-on-surface-variant/80 rounded border border-outline-variant/10 cursor-pointer transition-colors">
-                  <Camera size={12} />
-                  <span className="text-[10px] font-black uppercase tracking-wider">{t('structural.uploadPhoto', { defaultValue: 'Upload Photo' })}</span>
-                  <input
-                    type="file"
-                    className="hidden"
-                    accept="image/*"
-                    multiple
-                    onChange={(e) => {
-                      const files = Array.from(e.target.files || []);
-                      if (files.length === 0) return;
-                      const existingPhotos = [
-                        ...(editingKozijn.photos || []),
-                        ...(editingKozijn.photoUrl ? [editingKozijn.photoUrl] : [])
-                      ].filter((p, i, arr) => arr.indexOf(p) === i);
-                      let loaded = 0;
-                      const newPhotos: string[] = [];
-                      files.forEach((file) => {
-                        const reader = new FileReader();
-                        reader.onload = (re) => {
-                          newPhotos.push(re.target?.result as string);
-                          loaded++;
-                          if (loaded === files.length) {
-                            const merged = [...existingPhotos, ...newPhotos];
-                            setEditingKozijn({
-                              ...editingKozijn,
-                              photos: merged,
-                              photoUrl: merged[0]
-                            });
-                          }
-                        };
-                        reader.readAsDataURL(file);
-                      });
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
-              </div>
-              {(() => {
-                const allPhotos = [
-                  ...(editingKozijn.photos || []),
-                  ...(editingKozijn.photoUrl ? [editingKozijn.photoUrl] : [])
-                ].filter((p, i, arr) => arr.indexOf(p) === i);
-                if (allPhotos.length === 0) {
-                  return (
-                    <div className="bg-gray-50 border border-outline-variant/10 rounded-xl p-4 flex flex-col items-center justify-center gap-2">
-                      <Image size={24} className="text-on-surface-variant/30" />
-                      <span className="text-[10px] font-bold text-on-surface-variant/40 uppercase tracking-wider">{t('structural.noPhoto', { defaultValue: 'No photos' })}</span>
-                    </div>
-                  );
-                }
-                return (
-                  <div className="grid grid-cols-3 gap-2">
-                    {allPhotos.map((url, idx) => (
-                      <div key={idx} className="relative group/thumb aspect-[4/3] rounded-xl overflow-hidden border border-outline-variant/10 bg-gray-50 shadow-xs">
-                        <img
-                          src={url}
-                          alt=""
-                          className="w-full h-full object-cover cursor-pointer hover:scale-105 transition-transform duration-300"
-                          onClick={() => openLightbox(allPhotos, idx, editingKozijn.naam)}
-                          referrerPolicy="no-referrer"
-                        />
-                        <button
-                          type="button"
-                          className="absolute top-1 right-1 p-1 bg-red-500/90 hover:bg-red-600 text-white rounded-lg opacity-100 lg:opacity-0 lg:group-hover/thumb:opacity-100 transition-all shadow-sm cursor-pointer"
-                          onClick={() => {
-                            const next = allPhotos.filter((_, i) => i !== idx);
-                            setEditingKozijn({
-                              ...editingKozijn,
-                              photos: next,
-                              photoUrl: next[0] || ''
-                            });
-                          }}
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                );
-              })()}
-            </div>
-          </div>
-        )}
-      </AppModal>
+      {/* Global Photo Modal for KozijnView */}
+      <GlobalPhotoSelectorModal
+        isOpen={globalPhotoModalOpen}
+        categoryName={(() => {
+          if (globalUploadContext?.source === 'table') {
+            return kozijnen.find(r => r.id === globalUploadContext.id)?.naam || 'Kozijnen';
+          }
+          return editingKozijn?.naam || 'Kozijnen';
+        })()}
+        onClose={() => setGlobalPhotoModalOpen(false)}
+        data={data!}
+        initialPhotoUrls={(() => {
+          if (!globalUploadContext) return [];
+          const { id, source } = globalUploadContext;
+          if (source === 'table') {
+            const row = kozijnen.find(r => r.id === id);
+            return row ? [...(row.photos || []), ...(row.photoUrl ? [row.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i) : [];
+          } else if (source === 'modal' && editingKozijn && editingKozijn.id === id) {
+            return [...(editingKozijn.photos || []), ...(editingKozijn.photoUrl ? [editingKozijn.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i);
+          }
+          return [];
+        })()}
+        onSelect={(dataUrls) => {
+          if (!globalUploadContext) return;
+          const { id, source } = globalUploadContext;
+          const newPhotos = dataUrls || [];
+          const newPhotoUrl = newPhotos.length > 0 ? newPhotos[0] : '';
+          
+          if (source === 'table') {
+            onChange(kozijnen.map(r => r.id === id ? { ...r, photos: newPhotos, photoUrl: newPhotoUrl } : r));
+          } else if (source === 'modal' && editingKozijn && editingKozijn.id === id) {
+            setEditingKozijn({
+              ...editingKozijn,
+              photos: newPhotos,
+              photoUrl: newPhotoUrl
+            });
+          }
+        }}
+        onUpload={handleGlobalUploadAction}
+      />
 
       {/* Lightbox for KozijnView */}
       <PhotoViewerModal
@@ -1246,25 +1268,6 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
   );
 };
 
-/* ─────────────────────────────────────────────────────────────
-   Overstek & Belemmering View
-   ───────────────────────────────────────────────────────────── */
-export interface OverstekData {
-  overstekAanwezig: string;
-  overstekDiepte: string;
-  overstekBreedte: string;
-  belemmeringAanwezig: string;
-  belemmeringType: string;
-  belemmeringHoogte: string;
-  belemmeringAfstand: string;
-  zonnehoekCorrectie: string;
-  notities: string;
-}
-
-interface OverstekViewProps {
-  data: OverstekData;
-  onChange: (data: OverstekData) => void;
-}
 
 export const OverstekView: React.FC<OverstekViewProps> = ({ data, onChange }) => {
   const set = (field: keyof OverstekData, val: string) => onChange({ ...data, [field]: val });
@@ -1347,6 +1350,150 @@ export const OverstekView: React.FC<OverstekViewProps> = ({ data, onChange }) =>
           onChange={e => set('notities', e.target.value)}
         />
       </div>
+      {/* Lightbox for KozijnView */}
+      <PhotoViewerModal
+        open={!!selectedPhoto}
+        onClose={() => setSelectedPhoto(null)}
+        slides={slidesFromUrls(lightboxPhotos.length > 0 ? lightboxPhotos : (selectedPhoto ? [selectedPhoto] : []))}
+        index={lightboxIndex}
+        onPrev={() => setLightboxIndex(i => (i - 1 + lightboxPhotos.length) % lightboxPhotos.length)}
+        onNext={() => setLightboxIndex(i => (i + 1) % lightboxPhotos.length)}
+        zIndexClassName="z-[99999]"
+      />
+
+      {/* Global Photo Selector Modal */}
+      <GlobalPhotoSelectorModal
+        isOpen={globalPhotoModalOpen}
+        onClose={() => setGlobalPhotoModalOpen(false)}
+        data={data!}
+        initialPhotoUrls={(() => {
+          if (!globalUploadContext) return [];
+          const { id, source } = globalUploadContext;
+          if (source === 'table') {
+            const row = kozijnen.find(r => r.id === id);
+            return row ? [...(row.photos || []), ...(row.photoUrl ? [row.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i) : [];
+          } else if (source === 'modal' && editingKozijn && editingKozijn.id === id) {
+            return [...(editingKozijn.photos || []), ...(editingKozijn.photoUrl ? [editingKozijn.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i);
+          }
+          return [];
+        })()}
+        onSelect={async (photoUrls) => {
+          if (!globalUploadContext) return;
+          const { id, source } = globalUploadContext;
+          const newPhotos = photoUrls || [];
+          const newPhotoUrl = newPhotos.length > 0 ? newPhotos[0] : '';
+          
+          const activeKozijn = kozijnen.find(r => r.id === id);
+          const targetConstructieId = source === 'modal' && editingKozijn ? editingKozijn.constructieId : (activeKozijn ? activeKozijn.constructieId : undefined);
+
+          if (targetConstructieId) {
+            const currentPhotosList = source === 'modal' && editingKozijn
+              ? [...(editingKozijn.photos || []), ...(editingKozijn.photoUrl ? [editingKozijn.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i)
+              : (activeKozijn ? [...(activeKozijn.photos || []), ...(activeKozijn.photoUrl ? [activeKozijn.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i) : []);
+            
+            const newlySelected = newPhotos.filter(url => !currentPhotosList.includes(url));
+            const unselected = currentPhotosList.filter(url => !newPhotos.includes(url));
+
+            // Link newly selected
+            for (const url of newlySelected) {
+              const photoObj = data.photos?.find(p => getPhotoDisplayUrl(p.file_url || p.url) === url);
+              if (photoObj) {
+                try {
+                  await apiRequest(`/api/photos/${photoObj.id}/link`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ scope: 'structural', category: 'Kozijn', constructie_id: targetConstructieId })
+                  });
+                } catch (e) {
+                  console.error(e);
+                }
+              }
+            }
+
+            // Unlink unselected
+            for (const url of unselected) {
+              const photoObj = data.photos?.find(p => getPhotoDisplayUrl(p.file_url || p.url) === url);
+              if (photoObj) {
+                try {
+                  await apiRequest(`/api/photos/${photoObj.id}/link`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ scope: '', category: '', constructie_id: '' })
+                  });
+                } catch (e) {
+                  console.error(e);
+                }
+              }
+            }
+          }
+          
+          if (source === 'table') {
+            onChange(kozijnen.map(r => r.id === id ? { ...r, photos: newPhotos, photoUrl: newPhotoUrl } : r));
+          } else if (source === 'modal' && editingKozijn && editingKozijn.id === id) {
+            setEditingKozijn({
+              ...editingKozijn,
+              photos: newPhotos,
+              photoUrl: newPhotoUrl
+            });
+          }
+          setGlobalPhotoModalOpen(false);
+        }}
+        onUpload={handleGlobalUploadAction}
+      />
+      <input
+        type="file"
+        ref={globalFileInputRef}
+        multiple
+        accept="image/*"
+        className="hidden"
+        onChange={async (e) => {
+          const files = Array.from(e.target.files || []);
+          if (files.length === 0 || !globalUploadContext) return;
+          const { id, source } = globalUploadContext;
+          
+          let targetPhotos: string[] = [];
+          const activeKozijn = kozijnen.find(r => r.id === id);
+          if (source === 'table' && activeKozijn) {
+            targetPhotos = [...(activeKozijn.photos || []), ...(activeKozijn.photoUrl ? [activeKozijn.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i);
+          } else if (source === 'modal' && editingKozijn && editingKozijn.id === id) {
+            targetPhotos = [...(editingKozijn.photos || []), ...(editingKozijn.photoUrl ? [editingKozijn.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i);
+          }
+          
+          const uploadPromises = files.map(async (file) => {
+            try {
+              const formData = new FormData();
+              formData.append('file', file);
+              formData.append('scope', 'structural');
+              formData.append('category', 'Kozijn');
+              const targetConstructieId = source === 'modal' && editingKozijn ? editingKozijn.constructieId : (activeKozijn ? activeKozijn.constructieId : undefined);
+              if (targetConstructieId) {
+                formData.append('constructie_id', targetConstructieId);
+              }
+              const response = await apiRequest(`/api/audits/${data!.id}/photos`, {
+                method: 'POST',
+                body: formData
+              });
+              return response?.file_url ? getPhotoDisplayUrl(response.file_url) : null;
+            } catch (err) {
+              console.error('Upload failed:', err);
+              return null;
+            }
+          });
+          
+          const uploadedUrls = (await Promise.all(uploadPromises)).filter(Boolean) as string[];
+          const merged = [...targetPhotos, ...uploadedUrls];
+          if (source === 'table') {
+            onChange(kozijnen.map(r => r.id === id ? { ...r, photos: merged, photoUrl: merged[0] } : r));
+          } else if (source === 'modal' && editingKozijn && editingKozijn.id === id) {
+            setEditingKozijn({
+              ...editingKozijn,
+              photos: merged,
+              photoUrl: merged[0]
+            });
+          }
+          e.target.value = '';
+        }}
+      />
     </div>
   );
 };

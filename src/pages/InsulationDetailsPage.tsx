@@ -13,6 +13,8 @@ import { PhotoViewerModal } from '../components/common/PhotoViewerModal';
 import { Toast } from '../components/common/Toast';
 import { Step, UserRole } from '../types';
 import { useToast } from '../hooks/useToast';
+import { apiRequest } from '../services/api';
+import { uploadPhotoToAPI, deletePhotoFromAPI } from '../utils/photoApiSync';
 import {
   actionListCategoryForInsulationCard,
   isActionListQuestionVisibleForRole,
@@ -152,6 +154,7 @@ export const InsulationDetailsPage = ({
   const [mediaGuideStep, setMediaGuideStep] = useState<MediaInstructionStep>('instructions');
   const [mediaGuideVariant, setMediaGuideVariant] = useState<MediaInstructionVariant>('camera');
   const [pendingGuideFiles, setPendingGuideFiles] = useState<InsulationImageFile[]>([]);
+  const [pendingGuideOriginalFiles, setPendingGuideOriginalFiles] = useState<File[]>([]);
   const [pendingCategoryForCamera, setPendingCategoryForCamera] = useState<string | null>(null);
   const insulationMediaGuide = getMediaInstruction('insulation', mediaGuideVariant);
 
@@ -169,7 +172,45 @@ export const InsulationDetailsPage = ({
 
   useEffect(() => {
     let cancelled = false;
-    void loadInsulationImagesFromStorage().then((images) => {
+
+    const loadData = async () => {
+      // 1. Try fetching insulation photos from API
+      try {
+        const audits = await apiRequest('/api/audits', { method: 'GET' });
+        if (cancelled) return;
+        if (Array.isArray(audits) && audits.length > 0) {
+          const activeAudit = audits[0];
+          const photos = await apiRequest(`/api/audits/${activeAudit.id}/photos`, { method: 'GET' });
+          if (cancelled) return;
+          if (Array.isArray(photos)) {
+            const insImages: Record<string, InsulationImageFile[]> = {};
+            photos.forEach((photo: any) => {
+              if (photo.scope === 'insulation') {
+                const cat = photo.category;
+                if (!insImages[cat]) {
+                  insImages[cat] = [];
+                }
+                insImages[cat].push({
+                  url: photo.file_url,
+                  type: photo.file_type || 'image/jpeg',
+                  name: photo.file_name || 'photo.jpg',
+                  size: photo.file_size || 0
+                });
+              }
+            });
+
+            setInsulationImages(insImages);
+            insulationImagesRef.current = insImages;
+            imagesHydratedRef.current = true;
+            return;
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load insulation photos from API on mount:', err);
+      }
+
+      // 2. Fallback to local storage
+      const images = await loadInsulationImagesFromStorage();
       if (cancelled) return;
       setInsulationImages((prev) => {
         const prevHas = Object.values(prev).some((list) => list.length > 0);
@@ -178,7 +219,10 @@ export const InsulationDetailsPage = ({
         return merged;
       });
       imagesHydratedRef.current = true;
-    });
+    };
+
+    void loadData();
+
     return () => {
       cancelled = true;
     };
@@ -195,6 +239,37 @@ export const InsulationDetailsPage = ({
       hasNewInsulation,
       selectedCategories,
     });
+  }, [insulationSpecs, doorIsolated, hasNewInsulation, selectedCategories]);
+
+  useEffect(() => {
+    const syncInsulationToAPI = async () => {
+      try {
+        const audits = await apiRequest('/api/audits', { method: 'GET' });
+        if (Array.isArray(audits) && audits.length > 0) {
+          const activeAudit = audits[0];
+          const payload = {
+            insulation: {
+              insulationSpecs,
+              doorIsolated,
+              hasNewInsulation,
+              selectedCategories,
+            }
+          };
+          await apiRequest(`/api/audits/${activeAudit.id}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(payload),
+          });
+        }
+      } catch (err) {
+        console.error('Failed to sync insulation details to API:', err);
+      }
+    };
+
+    const timer = setTimeout(syncInsulationToAPI, 1500);
+    return () => clearTimeout(timer);
   }, [insulationSpecs, doorIsolated, hasNewInsulation, selectedCategories]);
 
   useEffect(() => {
@@ -288,6 +363,7 @@ export const InsulationDetailsPage = ({
   const discardPendingGuideFiles = () => {
     pendingGuideFiles.forEach((file) => revokeFileUrlIfBlob(file.url));
     setPendingGuideFiles([]);
+    setPendingGuideOriginalFiles([]);
   };
 
   const closeMediaGuide = () => {
@@ -336,6 +412,7 @@ export const InsulationDetailsPage = ({
     const file = pendingGuideFiles[index];
     if (file) revokeFileUrlIfBlob(file.url);
     setPendingGuideFiles((prev) => prev.filter((_, i) => i !== index));
+    setPendingGuideOriginalFiles((prev) => prev.filter((_, i) => i !== index));
   };
 
   const applyCategoryEffectsAfterSave = (category: string) => {
@@ -348,21 +425,40 @@ export const InsulationDetailsPage = ({
     }
   };
 
-  const handleMediaGuideDone = () => {
+  const handleMediaGuideDone = async () => {
     const category = pendingCategoryForCamera;
     const count = pendingGuideFiles.length;
     if (!category || count === 0) return;
 
-    setInsulationImages((prev) => ({
-      ...prev,
-      [category]: [...(prev[category] || []), ...pendingGuideFiles],
-    }));
-    applyCategoryEffectsAfterSave(category);
-    setPendingGuideFiles([]);
-    setMediaGuideStep('instructions');
-    setMediaGuideOpen(false);
-    setPendingCategoryForCamera(null);
-    showToast(t('upload.toast.filesUploaded', { count }), 'success');
+    try {
+      showToast(t('common.loading') || 'Uploading...', 'info');
+      const uploadedFiles = await Promise.all(
+        pendingGuideOriginalFiles.map(async (file) => {
+          const serverUrl = await uploadPhotoToAPI(file, 'insulation', category);
+          return {
+            url: serverUrl,
+            type: file.type,
+            name: file.name,
+            size: file.size,
+          };
+        })
+      );
+
+      setInsulationImages((prev) => ({
+        ...prev,
+        [category]: [...(prev[category] || []), ...uploadedFiles],
+      }));
+      applyCategoryEffectsAfterSave(category);
+      setPendingGuideFiles([]);
+      setPendingGuideOriginalFiles([]);
+      setMediaGuideStep('instructions');
+      setMediaGuideOpen(false);
+      setPendingCategoryForCamera(null);
+      showToast(t('upload.toast.filesUploaded', { count }), 'success');
+    } catch (err) {
+      console.error(err);
+      showToast(t('upload.toast.filesUploadFailed'), 'error');
+    }
   };
 
   // Handle tick mark click
@@ -377,6 +473,7 @@ export const InsulationDetailsPage = ({
       const imagesToDelete = insulationImages[category] || [];
       imagesToDelete.forEach(file => {
         revokeFileUrlIfBlob(file.url);
+        void deletePhotoFromAPI(file.url);
       });
 
       setInsulationImages(prev => ({
@@ -397,15 +494,28 @@ export const InsulationDetailsPage = ({
     const files = e.target.files;
     if (files && files.length > 0) {
       try {
-        const newFiles = await filesToPersistedUploads(Array.from(files));
-
+        const fileList = Array.from(files);
         if (mediaGuideOpen && pendingCategoryForCamera === category) {
+          const newFiles = await filesToPersistedUploads(fileList);
           setPendingGuideFiles((prev) => [...prev, ...newFiles]);
+          setPendingGuideOriginalFiles((prev) => [...prev, ...fileList]);
           setMediaGuideStep('review');
         } else {
+          showToast(t('common.loading') || 'Uploading...', 'info');
+          const uploadedFiles = await Promise.all(
+            fileList.map(async (file) => {
+              const serverUrl = await uploadPhotoToAPI(file, 'insulation', category);
+              return {
+                url: serverUrl,
+                type: file.type,
+                name: file.name,
+                size: file.size,
+              };
+            })
+          );
           setInsulationImages((prev) => ({
             ...prev,
-            [category]: [...(prev[category] || []), ...newFiles],
+            [category]: [...(prev[category] || []), ...uploadedFiles],
           }));
           applyCategoryEffectsAfterSave(category);
           showToast(t('upload.toast.filesUploaded', { count: files.length }), 'success');
@@ -422,15 +532,28 @@ export const InsulationDetailsPage = ({
     const files = e.target.files;
     if (files && files.length > 0) {
       try {
-        const newFiles = await filesToPersistedUploads(Array.from(files));
-
+        const fileList = Array.from(files);
         if (mediaGuideOpen && pendingCategoryForCamera === category) {
+          const newFiles = await filesToPersistedUploads(fileList);
           setPendingGuideFiles((prev) => [...prev, ...newFiles]);
+          setPendingGuideOriginalFiles((prev) => [...prev, ...fileList]);
           setMediaGuideStep('review');
         } else {
+          showToast(t('common.loading') || 'Uploading...', 'info');
+          const uploadedFiles = await Promise.all(
+            fileList.map(async (file) => {
+              const serverUrl = await uploadPhotoToAPI(file, 'insulation', category);
+              return {
+                url: serverUrl,
+                type: file.type,
+                name: file.name,
+                size: file.size,
+              };
+            })
+          );
           setInsulationImages((prev) => ({
             ...prev,
-            [category]: [...(prev[category] || []), ...newFiles],
+            [category]: [...(prev[category] || []), ...uploadedFiles],
           }));
           applyCategoryEffectsAfterSave(category);
           showToast(t('upload.toast.photoCaptured'), 'success');
@@ -447,6 +570,7 @@ export const InsulationDetailsPage = ({
     const imageToDelete = insulationImages[category]?.[index];
     if (imageToDelete) {
       revokeFileUrlIfBlob(imageToDelete.url);
+      void deletePhotoFromAPI(imageToDelete.url);
     }
 
     const updatedImages = insulationImages[category].filter((_, i) => i !== index);
@@ -729,7 +853,7 @@ export const InsulationDetailsPage = ({
                                     <FileText size={14} className="text-red-500" />
                                   </div>
                                 ) : (
-                                  <img src={file.url} className="w-full h-full object-cover" alt="" />
+                                  <img src={getPhotoDisplayUrl(file.url)} className="w-full h-full object-cover" alt="" />
                                 )}
                                 <button
                                   type="button"
@@ -945,7 +1069,7 @@ export const InsulationDetailsPage = ({
       <PhotoViewerModal
         open={photoViewer.isOpen}
         onClose={photoViewer.close}
-        slides={slidesFromUrlFiles(getCurrentImages(), t('upload.modalAlt'))}
+        slides={slidesFromUrlFiles(getCurrentImages().map(img => ({ ...img, url: getPhotoDisplayUrl(img.url) })), t('upload.modalAlt'))}
         index={photoViewer.index}
         onPrev={() => photoViewer.prev(getCurrentImages().length)}
         onNext={() => photoViewer.next(getCurrentImages().length)}

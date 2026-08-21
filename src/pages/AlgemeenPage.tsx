@@ -627,6 +627,35 @@ export function Algemeen({
                     </button>
                   </div>
                 </div>
+
+                {/* Plattegronden aanwezig - Yes/No inline */}
+                <div className="flex items-center justify-between py-3 border-t border-gray-100">
+                  <span className="text-sm font-bold text-gray-700">{t('algemeen.labels.hasFloorPlans') || 'Plattegronden aanwezig'}</span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setHasFloorPlans(toggleBooleanChoice(hasFloorPlans, true))}
+                      className={`px-6 py-2 rounded-lg text-sm font-bold transition-all ${
+                        hasFloorPlans === true
+                          ? 'bg-primary text-white shadow-md'
+                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                      }`}
+                    >
+                      {t('common.yes')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHasFloorPlans(toggleBooleanChoice(hasFloorPlans, false))}
+                      className={`px-6 py-2 rounded-lg text-sm font-bold transition-all ${
+                        hasFloorPlans === false
+                          ? 'bg-primary text-white shadow-md'
+                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                      }`}
+                    >
+                      {t('common.no')}
+                    </button>
+                  </div>
+                </div>
               </>
             )}
 

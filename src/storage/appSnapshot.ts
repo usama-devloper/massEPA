@@ -55,7 +55,17 @@ function coerceRole(value: unknown): UserRole {
 }
 
 function defaultProfile(): FormData {
-  return { fullName: '', phoneNumber: '', email: '', address: '' };
+  return {
+    fullName: '',
+    phoneNumber: '',
+    email: '',
+    address: '',
+    straatnaam: '',
+    houseNumber: '',
+    toev: '',
+    postcode: '',
+    woonplaats: '',
+  };
 }
 
 function defaultBuilding(): AppSnapshotV1['building'] {
@@ -120,6 +130,11 @@ function reviveSnapshot(raw: unknown): AppSnapshotV1 | null {
       phoneNumber: typeof profile.phoneNumber === 'string' ? profile.phoneNumber : '',
       email: typeof profile.email === 'string' ? profile.email : '',
       address: typeof profile.address === 'string' ? profile.address : '',
+      straatnaam: typeof profile.straatnaam === 'string' ? profile.straatnaam : '',
+      houseNumber: typeof profile.houseNumber === 'string' ? profile.houseNumber : '',
+      toev: typeof profile.toev === 'string' ? profile.toev : '',
+      postcode: typeof profile.postcode === 'string' ? profile.postcode : '',
+      woonplaats: typeof profile.woonplaats === 'string' ? profile.woonplaats : '',
       companyName: typeof profile.companyName === 'string' ? profile.companyName : undefined,
       advisorName: typeof profile.advisorName === 'string' ? profile.advisorName : undefined,
       certificaathouder: typeof profile.certificaathouder === 'string' ? profile.certificaathouder : undefined,

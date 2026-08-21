@@ -87,8 +87,46 @@ export function AppSelect({
   const [searchQuery, setSearchQuery] = useState('');
   const [isTyping, setIsTyping] = useState(false);
 
-  const selected = options.find((opt) => opt.value === value);
-  const hasValue = value !== undefined && value !== null && value !== '';
+  const selected = (() => {
+    if (value === undefined || value === null) return undefined;
+    const valStr = String(value).trim().toLowerCase();
+    if (!valStr) return undefined;
+
+    // First try to find an exact match
+    const exact = options.find(opt => String(opt.value).trim().toLowerCase() === valStr);
+    if (exact) return exact;
+
+    // Fall back to prefix matching rules if no exact match is found
+    const matches = options.filter(opt => {
+      const optStr = String(opt.value).trim().toLowerCase();
+      if (!optStr) return false;
+
+      // 1. Prefix code matching for codes like C1, C5b, C4a, A1, B2, D5a
+      const optCode = optStr.match(/^([a-z0-9]+)/)?.[1];
+      const valCode = valStr.match(/^([a-z0-9]+)/)?.[1];
+      if (optCode && valCode && optCode === valCode && optCode.length >= 2) {
+        return true;
+      }
+
+      // 2. Partial prefix substring matching (for truncated DB strings)
+      if (optStr.startsWith(valStr) || valStr.startsWith(optStr)) {
+        return true;
+      }
+
+      return false;
+    });
+
+    if (matches.length > 0) {
+      matches.sort((a, b) => {
+        const diffA = Math.abs(String(a.value).length - String(value).length);
+        const diffB = Math.abs(String(b.value).length - String(value).length);
+        return diffA - diffB;
+      });
+      return matches[0];
+    }
+    return undefined;
+  })();
+  const hasValue = value !== undefined && value !== null && String(value).trim() !== '';
 
   const getCleanFieldName = () => {
     if (label) {
@@ -581,15 +619,35 @@ export const AppSelectWithOptions: React.FC<AppSelectWithOptionsProps> = ({
 }) => {
   const options: { value: string; label: string }[] = [];
 
+  const stringifyChildren = (children: React.ReactNode): string => {
+    if (children === null || children === undefined) {
+      return '';
+    }
+    if (typeof children === 'string' || typeof children === 'number') {
+      return String(children);
+    }
+    if (Array.isArray(children)) {
+      return children.map(stringifyChildren).join('');
+    }
+    if (React.isValidElement(children)) {
+      return stringifyChildren((children.props as any).children);
+    }
+    return String(children);
+  };
+
   const processChild = (child: React.ReactNode) => {
     if (!React.isValidElement(child)) return;
 
     if (child.type === 'option') {
       const props = child.props as { value?: string; children?: React.ReactNode };
-      options.push({
-        value: String(props.value ?? props.children),
-        label: String(props.children),
-      });
+      const childText = stringifyChildren(props.children);
+      const val = String(props.value ?? childText);
+      if (!options.some(opt => opt.value === val || opt.label === childText)) {
+        options.push({
+          value: val,
+          label: childText,
+        });
+      }
     } else if (child.type === React.Fragment) {
       const props = child.props as { children?: React.ReactNode };
       React.Children.forEach(props.children, processChild);

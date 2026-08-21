@@ -9,6 +9,7 @@ import { ForgotPasswordPage } from './ForgotPasswordPage';
 import Algemeen from './AlgemeenPage';
 import { BackOfficePortal } from './backoffice/BackOfficePortal';
 import { getDevTestUserByEmail } from '../data/devTestUsers';
+import { apiRequest } from '../services/api';
 
 function App() {
   const [currentStep, setCurrentStep] = useState<Step>(Step.LOGIN);
@@ -83,8 +84,25 @@ function App() {
     setCurrentStep(Step.SET_PASSWORD);
   };
 
-  const handlePasswordComplete = () => {
-    setCurrentStep(Step.LOGIN);
+  const handlePasswordComplete = async (password: string) => {
+    try {
+      await apiRequest('/api/auth/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          email: formData.email,
+          password: password,
+          full_name: formData.fullName,
+          phone_number: formData.phoneNumber,
+          address: formData.address
+        })
+      });
+      setCurrentStep(Step.LOGIN);
+    } catch (err: any) {
+      throw new Error(err.message || 'Registration failed. Please try again.');
+    }
   };
 
   const handleStepChange = (step: Step) => {
@@ -92,11 +110,12 @@ function App() {
   };
 
   // Render appropriate page based on currentStep or user role
-  if (isLoggedIn && selectedRole === UserRole.BACK_OFFICE) {
+  if (isLoggedIn && (selectedRole === UserRole.BACK_OFFICE || selectedRole === UserRole.INSPECTOR || selectedRole === UserRole.BID_INTERN)) {
     return (
       <BackOfficePortal 
         onLogout={handleLogout}
         userName={loggedInUser}
+        userRole={selectedRole}
       />
     );
   }

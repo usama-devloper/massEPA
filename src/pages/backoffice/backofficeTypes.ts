@@ -7,6 +7,7 @@ export interface ConstructionRow {
   id: string;
   type: 'Deur' | 'Raam' | 'Paneel' | 'Gevel' | 'Vloer' | 'Dak';
   naam: string;
+  field_flags?: string;
   locatie?: string;
   invoer?: string;
   isolatie?: string;
@@ -39,6 +40,7 @@ export interface KozijnRow {
   id: string;
   gevel: string;
   naam: string;
+  field_flags?: string;
   width: string;
   height: string;
   area: string;
@@ -49,7 +51,11 @@ export interface InspectionData {
   id?: string;
   clientId?: string;
   status?: string;
+  building_details_owner?: any;
+  building_details_inspector?: any;
+  building_details_backoffice?: any;
   algemeen: {
+    field_flags?: string;
     woning: {
       bouwfase: string;
       opname: string;
@@ -111,6 +117,8 @@ export interface InspectionData {
   overstekRows?: any[];
   bouwkundigRows?: any[];
   kozijnenLibrary?: any[];
+  allInstallations?: any[];
+  rooms?: any[];
   overstek: {
     overstekAanwezig: string;
     overstekDiepte: string;
@@ -130,6 +138,7 @@ export interface InspectionData {
     ventSubsysteem: string;
     ventLuchtdichtheid: string;
     ventVentilatoren: string;
+    ventFlowRate?: string;
     ventTypeVentilator: string;
     ventCode: string;
 
@@ -200,6 +209,12 @@ export interface InspectionData {
     verwarmIdentiekeSystemen?: string;
     zonIdentiekeSystemen?: string;
   };
+  verwarming?: any[];
+  ventilatie?: any[];
+  tapwater?: any[];
+  koeling?: any[];
+  zonnepanelen?: any[];
+  photos?: any[];
 }
 
 export type ViewType =
@@ -220,6 +235,7 @@ export type ViewType =
   | 'bouwkundig-dak'
   | 'identificatie'
   | 'woningdossier'
+  | 'photos'
   | 'invoersheet'
   | 'settings';
 

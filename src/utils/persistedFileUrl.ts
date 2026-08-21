@@ -5,7 +5,16 @@ export function isBlobUrl(url: string): boolean {
 }
 
 export function isPersistableFileUrl(url: string): boolean {
-  return url.startsWith('data:');
+  if (!url || typeof url !== 'string') return false;
+  return (
+    url.startsWith('data:') ||
+    url.startsWith('blob:') ||
+    url.startsWith('http:') ||
+    url.startsWith('https:') ||
+    url.startsWith('/uploads/') ||
+    url.startsWith('/api/') ||
+    url.includes('/uploads/')
+  );
 }
 
 export async function fileToPersistedUrl(file: File): Promise<string> {

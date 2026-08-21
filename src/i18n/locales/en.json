@@ -958,6 +958,7 @@
     "copySuffix": "(copy)",
     "newElementPlaceholder": "New {type}",
     "noPhoto": "No photo",
+    "uploadPhoto": "Upload photo",
     "photoPreview": "Photo Preview",
     "linkPhoto": "Link photo",
     "selectImageToLink": "Select an image to link",
@@ -983,6 +984,8 @@
     "actions": "Actions",
     "copy": "Copy",
     "delete": "Delete",
+    "confirmDeleteTitle": "Delete Installation",
+    "confirmDeleteMessage": "Are you sure you want to delete this installation? This action cannot be undone.",
     "edit": "Edit",
     "parts": "Parts",
     "addAnother": "Add Another",
@@ -1239,10 +1242,10 @@
     "copyAddress": "Copy address from building"
   },
   "inspector": {
-    "title": "Advisor Details",
-    "adviseur": "Advisor",
-    "certificaathouder": "Certificate Holder",
-    "gebruiker": "Username / Inspector Account",
+    "title": "Inspector Details",
+    "adviseur": "Inspector",
+    "certificaathouder": "Certificate Number",
+    "gebruiker": "Certificate Holder",
     "opnamedatum": "Inspection Date",
     "invoerdatum": "Entry Date"
   },

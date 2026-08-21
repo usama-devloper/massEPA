@@ -1,5 +1,5 @@
 // src/pages/UserProfilePage.tsx
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { User, Mail, Phone, MapPin, Edit2, Check, X, LogOut, Send, Camera, Upload, Trash2 } from 'lucide-react';
 import { TopBar } from '../components/common/TopBar';
@@ -8,7 +8,7 @@ import { Toast } from '../components/common/Toast';
 import { useToast } from '../hooks/useToast';
 import { useLanguage } from '../context/LanguageContext';
 import { ProfileUpdateRequestModal, type ProfileUpdateFormData } from '../components/profile/ProfileUpdateRequestModal';
-import { formatProfileAddress } from '../utils/profileAddress';
+import { formatProfileAddress, parseProfileAddress } from '../utils/profileAddress';
 import { AVATAR_ILLUSTRATIONS, isIllustrationId, getAvatarSvgMarkup } from '../utils/avatarIllustrations';
 
 interface UserProfilePageProps {
@@ -17,9 +17,14 @@ interface UserProfilePageProps {
     phoneNumber: string;
     email: string;
     address: string;
+    straatnaam?: string;
+    houseNumber?: string;
+    toev?: string;
+    postcode?: string;
+    woonplaats?: string;
     profilePhoto?: string;
   };
-  onUpdateUser: (data: any) => void;
+  onUpdateUser: (data: any) => Promise<void>;
   onContinue: () => void;
   onLogout: () => void;
   userName: string;
@@ -40,6 +45,10 @@ export function UserProfilePage({
 }: UserProfilePageProps) {
   const [editMode, setEditMode] = useState<string | null>(null);
   const [editedData, setEditedData] = useState(userData);
+
+  useEffect(() => {
+    setEditedData(userData);
+  }, [userData]);
   const { toast, setToast, showToast } = useToast();
   const { t } = useLanguage();
 
@@ -77,12 +86,16 @@ export function UserProfilePage({
     }
   };
 
-  const handleSavePhoto = () => {
+  const handleSavePhoto = async () => {
     const newData = { ...editedData, profilePhoto: tempPhoto };
-    setEditedData(newData);
-    onUpdateUser(newData);
-    setIsPhotoModalOpen(false);
-    showToast(t('profile.photoUpdated') || 'Profielfoto bijgewerkt', 'success');
+    try {
+      await onUpdateUser(newData);
+      setEditedData(newData);
+      setIsPhotoModalOpen(false);
+      showToast(t('profile.photoUpdated') || 'Profielfoto bijgewerkt', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'Fout bij bijwerken foto', 'error');
+    }
   };
 
   const handleClearPhoto = () => {
@@ -99,11 +112,24 @@ export function UserProfilePage({
     return map[field] ?? field;
   };
 
-  const handleSave = (field: string) => {
+  const handleSave = async (field: string) => {
     const newData = { ...editedData };
-    onUpdateUser(newData);
-    setEditMode(null);
-    showToast(t('profile.fieldUpdated', { field: fieldLabel(field) }), 'success');
+    if (field === 'address') {
+      newData.address = formatProfileAddress({
+        straatnaam: newData.straatnaam || '',
+        houseNumber: newData.houseNumber || '',
+        toev: newData.toev || '',
+        postcode: newData.postcode || '',
+        woonplaats: newData.woonplaats || '',
+      });
+    }
+    try {
+      await onUpdateUser(newData);
+      setEditMode(null);
+      showToast(t('profile.fieldUpdated', { field: fieldLabel(field) }), 'success');
+    } catch (err: any) {
+      showToast(err.message || 'Fout bij bijwerken veld', 'error');
+    }
   };
 
   const handleCancel = () => {
@@ -112,7 +138,20 @@ export function UserProfilePage({
   };
 
   const handleFieldChange = (field: string, value: string) => {
-    setEditedData({ ...editedData, [field]: value });
+    if (field === 'address') {
+      const parts = parseProfileAddress(value);
+      setEditedData({
+        ...editedData,
+        address: value,
+        straatnaam: parts.straatnaam,
+        houseNumber: parts.houseNumber,
+        toev: parts.toev,
+        postcode: parts.postcode,
+        woonplaats: parts.woonplaats,
+      });
+    } else {
+      setEditedData({ ...editedData, [field]: value });
+    }
   };
 
   const handleRequestUpdate = () => {
@@ -130,21 +169,26 @@ export function UserProfilePage({
 
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
 
-  const handleRequestSubmit = (data: ProfileUpdateFormData) => {
+  const handleRequestSubmit = async (data: ProfileUpdateFormData) => {
     const address = formatProfileAddress(data);
-    onUpdateUser({
+    const newData = {
       fullName: data.fullName,
       phoneNumber: data.phoneNumber,
       email: data.email,
       address,
-    });
-    setEditedData({
-      fullName: data.fullName,
-      phoneNumber: data.phoneNumber,
-      email: data.email,
-      address,
-    });
-    showToast(t('profile.requestUpdateSent'), 'success');
+      straatnaam: data.straatnaam,
+      houseNumber: data.houseNumber,
+      toev: data.toev,
+      postcode: data.postcode,
+      woonplaats: data.woonplaats,
+    };
+    try {
+      await onUpdateUser(newData);
+      setEditedData(newData);
+      showToast(t('profile.requestUpdateSent'), 'success');
+    } catch (err: any) {
+      showToast(err.message || 'Fout bij aanvragen update', 'error');
+    }
   };
 
   return (
@@ -323,26 +367,73 @@ export function UserProfilePage({
                       <span className="text-[10px] font-black uppercase tracking-wider">{t('profile.address')}</span>
                     </div>
                     {editMode === 'address' ? (
-                      <textarea
-                        value={editedData.address}
-                        onChange={(e) => handleFieldChange('address', e.target.value)}
-                        rows={2}
-                        className="w-full bg-gray-50 border border-primary/30 rounded-xl p-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary"
-                        autoFocus
-                      />
+                      <div className="space-y-2.5 mt-2">
+                        <div>
+                          <label className="block text-[9px] font-bold text-gray-400 uppercase mb-1">Straatnaam</label>
+                          <input
+                            type="text"
+                            value={editedData.straatnaam || ''}
+                            onChange={(e) => setEditedData({ ...editedData, straatnaam: e.target.value })}
+                            className="w-full bg-gray-50 border border-primary/30 rounded-xl p-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[9px] font-bold text-gray-400 uppercase mb-1">Huisnummer</label>
+                            <input
+                              type="text"
+                              value={editedData.houseNumber || ''}
+                              onChange={(e) => setEditedData({ ...editedData, houseNumber: e.target.value })}
+                              className="w-full bg-gray-50 border border-primary/30 rounded-xl p-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[9px] font-bold text-gray-400 uppercase mb-1">Toevoeging</label>
+                            <input
+                              type="text"
+                              value={editedData.toev || ''}
+                              onChange={(e) => setEditedData({ ...editedData, toev: e.target.value })}
+                              className="w-full bg-gray-50 border border-primary/30 rounded-xl p-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary"
+                            />
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[9px] font-bold text-gray-400 uppercase mb-1">Postcode</label>
+                            <input
+                              type="text"
+                              value={editedData.postcode || ''}
+                              onChange={(e) => setEditedData({ ...editedData, postcode: e.target.value })}
+                              className="w-full bg-gray-50 border border-primary/30 rounded-xl p-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[9px] font-bold text-gray-400 uppercase mb-1">Woonplaats</label>
+                            <input
+                              type="text"
+                              value={editedData.woonplaats || ''}
+                              onChange={(e) => setEditedData({ ...editedData, woonplaats: e.target.value })}
+                              className="w-full bg-gray-50 border border-primary/30 rounded-xl p-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary"
+                            />
+                          </div>
+                        </div>
+                      </div>
                     ) : (
-                      <p className="text-base font-semibold whitespace-pre-wrap">
-                        {editedData.address || t('profile.notProvided')}
-                      </p>
+                      <div className="space-y-1 text-sm font-semibold text-slate-800 mt-1">
+                        <p><span className="text-[10px] text-gray-400 font-bold uppercase mr-2">Straat:</span>{editedData.straatnaam || '-'}</p>
+                        <p><span className="text-[10px] text-gray-400 font-bold uppercase mr-2">Huisnummer:</span>{editedData.houseNumber || '-'} {editedData.toev}</p>
+                        <p><span className="text-[10px] text-gray-400 font-bold uppercase mr-2">Postcode:</span>{editedData.postcode || '-'}</p>
+                        <p><span className="text-[10px] text-gray-400 font-bold uppercase mr-2">Plaats:</span>{editedData.woonplaats || '-'}</p>
+                      </div>
                     )}
                   </div>
                   {!readOnly && (
                     editMode === 'address' ? (
                       <div className="flex gap-2 ml-4">
-                        <button onClick={() => handleSave('address')} className="p-1 text-green-600 hover:bg-green-50 rounded">
+                        <button onClick={() => handleSave('address')} className="p-1 text-green-600 hover:bg-green-50 rounded border border-green-200">
                           <Check size={18} />
                         </button>
-                        <button onClick={handleCancel} className="p-1 text-red-600 hover:bg-red-50 rounded">
+                        <button onClick={handleCancel} className="p-1 text-red-600 hover:bg-red-50 rounded border border-red-200">
                           <X size={18} />
                         </button>
                       </div>

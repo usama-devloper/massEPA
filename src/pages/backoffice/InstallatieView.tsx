@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { CollapsibleSection, FieldGroup } from '../../components/ui/BackOfficeUI';
 import { InspectionData } from './backofficeTypes';
 import { motion, AnimatePresence } from 'motion/react';
@@ -13,6 +13,9 @@ import { AppSelect, AppSelectWithOptions } from '../../components/common/AppSele
 import { PhotoViewerModal } from '../../components/common/PhotoViewerModal';
 import { slidesFromUrls } from '../../utils/photoViewer';
 import { AppFlaggedLabel } from '../../components/common/AppFlaggedLabel';
+import { GlobalPhotoSelectorModal } from '../../components/common/GlobalPhotoSelectorModal';
+import { getPhotoDisplayUrl } from '../../utils/photoApiSync';
+import { apiRequest } from '../../services/api';
 
 interface LocalSelectProps {
   label?: string;
@@ -27,9 +30,34 @@ const LocalSelect: React.FC<LocalSelectProps> = (props) => {
   return <AppSelectWithOptions {...props} />;
 };
 
+const isSameDetails = (obj1: any, obj2: any) => {
+  if (!obj1 || !obj2) return obj1 === obj2;
+  
+  const keys = new Set([
+    ...Object.keys(obj1),
+    ...Object.keys(obj2)
+  ]);
+  
+  for (const key of keys) {
+    if (key.startsWith('files_') || key.startsWith('selectedPhotoIndex_') || key === 'field_flags') {
+      continue;
+    }
+    const val1 = obj1[key];
+    const val2 = obj2[key];
+    
+    const str1 = val1 === null || val1 === undefined ? '' : String(val1);
+    const str2 = val2 === null || val2 === undefined ? '' : String(val2);
+    
+    if (str1 !== str2) {
+      return false;
+    }
+  }
+  return true;
+};
+
 interface InstallatieViewProps {
   data: InspectionData;
-  onChange: (path: string, value: any) => void;
+  onChange: (path: string | Record<string, any>, value?: any) => void;
 }
 
 const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => {
@@ -44,25 +72,67 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
     setSelectedPhoto(photos[index]);
   };
   const [activeInstallatieId, setActiveInstallatieId] = useState<string | null>(() => {
-    return localStorage.getItem('installatie_active_id') || null;
+    return localStorage.getItem('installatie_active_id_current') || localStorage.getItem('installatie_active_id') || null;
   });
 
-  const [flags, setFlags] = useState<Record<string, 'red' | 'yellow' | 'green' | null>>(() => {
-    try {
-      const saved = localStorage.getItem(`installatie_flags_${data.clientId || 'default'}`);
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
+  const [globalPhotoModalOpen, setGlobalPhotoModalOpen] = useState(false);
+  const globalFileInputRef = useRef<HTMLInputElement>(null);
+  const isInitializedRef = useRef(false);
+  const lastClientIdRef = useRef(data.clientId);
+
+  if (lastClientIdRef.current !== data.clientId) {
+    isInitializedRef.current = false;
+    lastClientIdRef.current = data.clientId;
+  }
+
+  const handleGlobalUploadAction = (capture: boolean) => {
+    if (globalFileInputRef.current) {
+      if (capture) {
+        globalFileInputRef.current.setAttribute('capture', 'environment');
+      } else {
+        globalFileInputRef.current.removeAttribute('capture');
+      }
+      globalFileInputRef.current.click();
     }
-  });
+  };
 
   useEffect(() => {
-    try {
-      localStorage.setItem(`installatie_flags_${data.clientId || 'default'}`, JSON.stringify(flags));
-    } catch (e) {
-      console.error(e);
+    if (activeInstallatieId) {
+      localStorage.setItem('installatie_active_id_current', activeInstallatieId);
+    } else {
+      localStorage.removeItem('installatie_active_id_current');
     }
-  }, [flags, data.clientId]);
+  }, [activeInstallatieId]);
+
+  const [flags, setFlags] = useState<Record<string, 'red' | 'yellow' | 'green' | null>>({});
+  const isSyncingFromParentRef = useRef(false);
+  const lastChildUpdateRef = useRef<number>(0);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [showDeleteSuccess, setShowDeleteSuccess] = useState(false);
+
+  useEffect(() => {
+    // Collect flags from all installations rows in data
+    const backendFlags: Record<string, 'red' | 'yellow' | 'green' | null> = {};
+    const categories = ['verwarming', 'ventilatie', 'tapwater', 'koeling', 'zonnepanelen'];
+    categories.forEach(cat => {
+      const rows = (data as any)[cat];
+      if (Array.isArray(rows)) {
+        rows.forEach((row: any) => {
+          if (row.field_flags) {
+            try {
+              const parsed = JSON.parse(row.field_flags);
+              Object.assign(backendFlags, parsed);
+            } catch (e) {
+              console.error(e);
+            }
+          }
+        });
+      }
+    });
+
+    setFlags(backendFlags);
+  }, [data.verwarming, data.ventilatie, data.tapwater, data.koeling, data.zonnepanelen]);
 
   // Helper helper to sanitize file property paths (e.g., removes dashes from Zonne-panelen)
   const getSanitizedFileKey = (category: string) => {
@@ -72,117 +142,311 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
   // Safe localStorage helper to save installations configurations to localStorage
   const safeSaveInstallations = (list: any[]) => {
     try {
-      localStorage.setItem(`mepa_installations_list_${data.clientId || 'default'}`, JSON.stringify(list));
+      const clientIdKey = data.id || 'default';
+      localStorage.setItem(`mepa_installations_list_${clientIdKey}`, JSON.stringify(list));
+      console.log('[INSTALLATIONS] saved to localStorage key=', `mepa_installations_list_${clientIdKey}`, 'count=', list.length);
     } catch (e) {
       console.error("Failed to save configurations to localStorage:", e);
     }
   };
 
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files;
-    if (!files || files.length === 0) return;
-    
-    const currentFilesKey = getSanitizedFileKey(selectedCategory);
-    const existingFiles: any[] = Array.isArray((data?.installations as any)?.[currentFilesKey])
-      ? (data.installations as any)[currentFilesKey]
-      : [];
+  const getCategoryFiles = (categoryName: string) => {
+    // 1. Get database-backed files from data.photos
+    const activeId = activeInstallatieId || '1';
+    const dbPhotos = (data.photos || [])
+      .filter(p => p.scope === 'installation' && p.category === categoryName && String(p.room_id) === String(activeId))
+      .map(p => ({
+        id: p.id,
+        name: p.file_name || 'unnamed_file',
+        type: p.file_type || 'image/jpeg',
+        size: p.file_size ? `${(p.file_size / 1024).toFixed(0)} KB` : 'Gekoppeld',
+        dataUrl: getPhotoDisplayUrl(p.file_url),
+        isDb: true
+      }));
 
-    const compressImage = (base64Str: string): Promise<string> => {
-      return new Promise((resolve) => {
-        const img = new window.Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 1024;
-          const MAX_HEIGHT = 1024;
-          let width = img.width;
-          let height = img.height;
-
-          if (width > height) {
-            if (width > MAX_WIDTH) {
-              height *= MAX_WIDTH / width;
-              width = MAX_WIDTH;
-            }
-          } else {
-            if (height > MAX_HEIGHT) {
-              width *= MAX_HEIGHT / height;
-              height = MAX_HEIGHT;
-            }
-          }
-
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(img, 0, 0, width, height);
-            resolve(canvas.toDataURL('image/jpeg', 0.7));
-          } else {
-            resolve(base64Str);
-          }
-        };
-        img.onerror = () => resolve(base64Str);
-        img.src = base64Str;
-      });
+    const inst = installations.find(i => String(i.id) === String(activeInstallatieId));
+    const details = inst?.details || {};
+    const photoUrlFieldMap: Record<string, string> = {
+      'Ventilatie': 'ventPhotoUrl',
+      'Verwarming': 'verwarmPhotoUrl',
+      'Tapwater': 'tapPhotoUrl',
+      'Koeling': 'koelPhotoUrl',
+      'Zonne-panelen': 'zonPhotoUrl'
     };
+    const dbField = photoUrlFieldMap[categoryName];
+    const dbPhotoUrl = dbField ? details[dbField] : '';
+    if (dbPhotoUrl) {
+      const displayUrl = getPhotoDisplayUrl(dbPhotoUrl);
+      if (!dbPhotos.some(p => p.dataUrl === displayUrl)) {
+        dbPhotos.push({
+          id: `db_col_${categoryName}`,
+          name: 'Geselecteerde foto',
+          type: 'image/jpeg',
+          size: 'Gekoppeld',
+          dataUrl: displayUrl,
+          isDb: true
+        });
+      }
+    }
 
-    const filePromises = Array.from(files).map(file => {
-      return new Promise<any>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = async (e) => {
-          let dataUrl = e.target?.result as string;
-
-          if (file.type.startsWith('image/')) {
-            try {
-              dataUrl = await compressImage(dataUrl);
-            } catch (err) {
-              console.error('Image compression failed:', err);
-            }
-          }
-
-          let sizeStr = '0 B';
-          const approxSize = Math.round((dataUrl.length * 3) / 4);
-          if (approxSize >= 1024 * 1024) sizeStr = (approxSize / (1024 * 1024)).toFixed(1) + ' MB';
-          else if (approxSize >= 1024) sizeStr = (approxSize / 1024).toFixed(0) + ' KB';
-          else sizeStr = approxSize + ' B';
-
-          resolve({ 
-            name: file.name || 'unnamed_file', 
-            type: file.type || 'application/octet-stream', 
-            size: sizeStr, 
-            dataUrl 
-          });
-        };
-        reader.readAsDataURL(file);
-      });
+    // 2. Local fallback files
+    const currentFilesKey = getSanitizedFileKey(categoryName);
+    const localFiles = details?.[currentFilesKey] || [];
+    const merged = [...dbPhotos];
+    
+    localFiles.forEach((lf: any) => {
+      const lfId = lf.dataUrl ? lf.dataUrl.split('/').pop()?.split('.')[0] : '';
+      if (!merged.some(df => {
+        if (df.dataUrl === lf.dataUrl) return true;
+        const dfId = df.dataUrl ? df.dataUrl.split('/').pop()?.split('.')[0] : '';
+        return lfId && dfId && lfId === dfId;
+      })) {
+        merged.push(lf);
+      }
     });
 
-    Promise.all(filePromises)
-      .then(newFiles => {
-        const updated = [...existingFiles, ...newFiles];
-        onChange(`installations.${currentFilesKey}`, updated);
-      })
-      .catch(err => {
-        console.error("File parsing layout crashed:", err);
-      });
+    return merged;
   };
 
-  const handleFileDelete = (indexToDelete: number) => {
-    const currentFilesKey = getSanitizedFileKey(selectedCategory);
-    const existingFiles: any[] = Array.isArray((data?.installations as any)?.[currentFilesKey])
-      ? (data.installations as any)[currentFilesKey]
-      : [];
-    const updated = existingFiles.filter((_: any, idx: number) => idx !== indexToDelete);
-    onChange(`installations.${currentFilesKey}`, updated);
+  const upsertActiveInstallationStorageEntry = (detailsPatch: Record<string, any>) => {
+    const clientIdKey = data.id || 'default';
+    const activeId = activeInstallatieId || '1';
+
+    let list: any[] = [];
+    try {
+      const savedList = localStorage.getItem(`mepa_installations_list_${clientIdKey}`);
+      if (savedList) {
+        const parsed = JSON.parse(savedList);
+        if (Array.isArray(parsed)) {
+          list = parsed;
+        }
+      }
+    } catch (e) {
+      console.error('Failed to read installation list from localStorage:', e);
+    }
+
+    if (list.length === 0 && installations.length > 0) {
+      list = installations.map((inst: any) => ({ ...inst, details: inst.details || {} }));
+    }
+
+    const currentEntry = list.find((inst: any) => String(inst.id) === String(activeId));
+    const nextList = currentEntry
+      ? list.map((inst: any) => String(inst.id) === String(activeId)
+          ? { ...inst, details: { ...(inst.details || {}), ...detailsPatch } }
+          : inst)
+      : [...list, { id: activeId, details: detailsPatch }];
+
+    localStorage.setItem(`mepa_installations_list_${clientIdKey}`, JSON.stringify(nextList));
+    return nextList;
+  };
+
+  const updateActiveInstallationDetails = (detailsPatch: Record<string, any>) => {
+    const activeId = activeInstallatieId || '1';
+    setInstallations(prev => {
+      const next = prev.some(inst => String(inst.id) === String(activeId))
+        ? prev.map(inst => String(inst.id) === String(activeId)
+          ? { ...inst, details: { ...(inst.details || {}), ...detailsPatch } }
+          : inst)
+        : [...prev, { id: activeId, details: detailsPatch }];
+      safeSaveInstallations(next);
+      return next;
+    });
+    upsertActiveInstallationStorageEntry(detailsPatch);
+  };
+
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files;
+    if (!files || files.length === 0) return;
+
+    const uploadPromises = Array.from(files).map(async (file) => {
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('scope', 'installation');
+        formData.append('category', selectedCategory);
+        formData.append('room_id', activeInstallatieId || '1');
+
+        const response = await apiRequest(`/api/audits/${data.id}/photos`, {
+          method: 'POST',
+          body: formData,
+        });
+
+        if (response && response.file_url) {
+          const newPhoto = {
+            id: response.id,
+            audit_id: data.id,
+            scope: 'installation',
+            category: selectedCategory,
+            room_id: activeInstallatieId || '1',
+            file_name: file.name,
+            file_type: file.type,
+            file_size: file.size,
+            file_url: response.file_url,
+            uploaded_at: new Date().toISOString()
+          };
+          
+          const currentPhotos = data.photos || [];
+          const photoUrlFieldMap: Record<string, string> = {
+            'Ventilatie': activeInstallatieId ? `installations.${activeInstallatieId}.ventPhotoUrl` : 'installations.ventPhotoUrl',
+            'Verwarming': activeInstallatieId ? `installations.${activeInstallatieId}.verwarmPhotoUrl` : 'installations.verwarmPhotoUrl',
+            'Tapwater': activeInstallatieId ? `installations.${activeInstallatieId}.tapPhotoUrl` : 'installations.tapPhotoUrl',
+            'Koeling': activeInstallatieId ? `installations.${activeInstallatieId}.koelPhotoUrl` : 'installations.koelPhotoUrl',
+            'Zonne-panelen': activeInstallatieId ? `installations.${activeInstallatieId}.zonPhotoUrl` : 'installations.zonPhotoUrl'
+          };
+          const photoUrlField = photoUrlFieldMap[selectedCategory];
+
+          const updates: Record<string, any> = {
+            'photos': [...currentPhotos, newPhoto]
+          };
+          if (photoUrlField) {
+            updates[photoUrlField] = response.file_url;
+            const detailKey = photoUrlField.split('.').pop();
+            upsertActiveInstallationStorageEntry({ [detailKey]: response.file_url });
+          }
+          onChange('photos', updates.photos);
+          // Also notify parent about the photo URL so auto-save picks it up
+          if (photoUrlField) {
+            onChange(photoUrlField, response.file_url);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to upload installation file:', err);
+      }
+    });
+
+    try {
+      await Promise.all(uploadPromises);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      event.target.value = '';
+    }
+  };
+
+  const handleFileDelete = async (indexToDelete: number) => {
+    const files = getCategoryFiles(selectedCategory);
+    const targetFile = files[indexToDelete];
+    if (!targetFile) return;
+
+    const photoUrlFieldMap: Record<string, string> = {
+      Ventilatie: 'ventPhotoUrl',
+      Verwarming: 'verwarmPhotoUrl',
+      Tapwater: 'tapPhotoUrl',
+      Koeling: 'koelPhotoUrl',
+      'Zonne-panelen': 'zonPhotoUrl'
+    };
+    const photoUrlField = photoUrlFieldMap[selectedCategory];
+    const linkedPhoto = (data.photos || []).find((photo: any) =>
+      getPhotoDisplayUrl(photo.file_url || photo.url) === targetFile.dataUrl ||
+      photo.file_url === targetFile.dataUrl ||
+      photo.url === targetFile.dataUrl
+    );
+
+    if (targetFile.isDb) {
+      if (!window.confirm('Weet u zeker dat u dit bestand wilt verwijderen?')) return;
+      try {
+        if (linkedPhoto?.id && !String(linkedPhoto.id).startsWith('ph_')) {
+          await apiRequest(`/api/photos/${linkedPhoto.id}/link`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ scope: '', category: '', room_id: '' })
+          });
+        }
+        // Keep the photo in the media library; only remove its installation link.
+        const updatedPhotos = linkedPhoto
+          ? (data.photos || []).map(photo => photo.id === linkedPhoto.id
+            ? { ...photo, scope: null, category: null, room_id: null }
+            : photo)
+          : (data.photos || []);
+        onChange('photos', updatedPhotos);
+        if (photoUrlField) {
+          updateActiveInstallationDetails({ [photoUrlField]: '' });
+          onChange(`installations.${activeInstallatieId || '1'}.${photoUrlField}`, '');
+        }
+      } catch (err) {
+        console.error('Failed to delete file:', err);
+        alert('Verwijderen mislukt');
+      }
+    } else {
+      const currentFilesKey = getSanitizedFileKey(selectedCategory);
+      const activeDetails = installations.find(i => String(i.id) === String(activeInstallatieId))?.details || {};
+      const localFiles: any[] = Array.isArray(activeDetails[currentFilesKey])
+        ? activeDetails[currentFilesKey]
+        : [];
+      const updated = localFiles.filter((lf: any) => lf.name !== targetFile.name);
+      updateActiveInstallationDetails({ [currentFilesKey]: updated });
+      onChange(`installations.${currentFilesKey}`, updated);
+    }
   };
 
   const toggleFlag = (fieldKey: string, status: 'red' | 'yellow' | 'green' | null) => {
     const prefixedKey = activeInstallatieId ? `${activeInstallatieId}_${fieldKey}` : fieldKey;
-    setFlags(prev => {
-      const current = prev[prefixedKey];
-      return {
-        ...prev,
-        [prefixedKey]: current === status ? null : status
-      };
+    const current = flags[prefixedKey];
+    const nextFlags = {
+      ...flags,
+      [prefixedKey]: current === status ? null : status
+    };
+    
+    setFlags(nextFlags);
+
+    setInstallations(prev => {
+      return prev.map(inst => {
+        if (String(inst.id) === String(activeInstallatieId)) {
+          return {
+            ...inst,
+            field_flags: JSON.stringify(nextFlags),
+            details: {
+              ...(inst.details || {}),
+              field_flags: JSON.stringify(nextFlags)
+            }
+          };
+        }
+        return inst;
+      });
     });
+
+    try {
+      const activeId = activeInstallatieId || '1';
+      const clientIdKey = data.id || 'default';
+      const savedList = localStorage.getItem(`mepa_installations_list_${clientIdKey}`);
+      const list = savedList ? JSON.parse(savedList) : (installations.length > 0 ? installations : [{ id: activeId, details: {} }]);
+      const updatedList = Array.isArray(list)
+        ? list.map((inst: any) => inst.id === activeId
+            ? {
+                ...inst,
+                field_flags: JSON.stringify(nextFlags),
+                details: {
+                  ...(inst.details || {}),
+                  field_flags: JSON.stringify(nextFlags)
+                }
+              }
+            : inst)
+        : [{ id: activeId, details: { field_flags: JSON.stringify(nextFlags) } }];
+
+      if (!updatedList.some((inst: any) => String(inst.id) === String(activeId))) {
+        updatedList.push({ id: activeId, details: { field_flags: JSON.stringify(nextFlags) } });
+      }
+
+      localStorage.setItem(`mepa_installations_list_${clientIdKey}`, JSON.stringify(updatedList));
+      safeSaveInstallations(updatedList);
+
+      const storageKey = `installatie_flags_${data.clientId || data.id || 'default'}`;
+      const existingFlagStore = localStorage.getItem(storageKey);
+      const parsedFlagStore = existingFlagStore ? JSON.parse(existingFlagStore) : {};
+      const mergedFlagStore = {
+        ...parsedFlagStore,
+        ...nextFlags,
+      };
+      localStorage.setItem(storageKey, JSON.stringify(mergedFlagStore));
+    } catch (e) {
+      console.error(e);
+    }
+    
+    if (activeInstallatieId) {
+      onChange(`installations.${activeInstallatieId}.field_flags`, JSON.stringify(nextFlags));
+    } else {
+      onChange('installations.field_flags', JSON.stringify(nextFlags));
+    }
   };
 
   const getFieldBorder = (fieldKey: string) => {
@@ -217,66 +481,320 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
     localStorage.setItem('installatie_selected_category', selectedCategory);
   }, [selectedCategory]);
   const [installations, setInstallations] = useState<any[]>(() => {
-    const saved = localStorage.getItem(`mepa_installations_list_${data.clientId || 'default'}`);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch { }
-    }
     return [
       {
         id: '1',
-        ventilatieName: data.installations?.ventMerkType || 'Itho Daalderop CVE-S',
-        verwarmingName: data.installations?.verwarmMerkType || 'Nefit Trendline HRC30',
-        tapwaterName: data.installations?.tapMerkType || 'Nefit Trendline (Interne)',
-        koelingName: data.installations?.koelMerkType || 'Niet aanwezig',
-        zonneName: data.installations?.zonMerkType || 'JA Solar Mono',
+        ventilatieName: data.installations?.ventMerkType || '',
+        verwarmingName: data.installations?.verwarmMerkType || '',
+        tapwaterName: data.installations?.tapMerkType || '',
+        koelingName: data.installations?.koelMerkType || '',
+        zonneName: data.installations?.zonMerkType || '',
         details: { ...data.installations }
       }
     ];
   });
 
-  useEffect(() => {
-    const saved = localStorage.getItem(`mepa_installations_list_${data.clientId || 'default'}`);
-    if (saved) {
-      try {
-        setInstallations(JSON.parse(saved));
-        return;
-      } catch { }
-    }
-    if (data.installations) {
-      setInstallations([
-        {
-          id: '1',
-          ventilatieName: data.installations.ventMerkType || 'Itho Daalderop CVE-S',
-          verwarmingName: data.installations.verwarmMerkType || 'Nefit Trendline HRC30',
-          tapwaterName: data.installations.tapMerkType || 'Nefit Trendline (Interne)',
-          koelingName: data.installations.koelMerkType || 'Niet aanwezig',
-          zonneName: data.installations.zonMerkType || 'JA Solar Mono',
-          details: { ...data.installations }
-        }
-      ]);
-    }
-  }, [data.clientId]);
+  const activeInst = installations.find(i => String(i.id) === String(activeInstallatieId)) || null;
+  const activeInstDetails = activeInst ? (activeInst.details || {}) : {};
+
+  // Synchronize state with parent data arrays (loaded from API)
+  const lastSerializedData = useRef('');
 
   useEffect(() => {
-    const savedActiveId = localStorage.getItem('installatie_active_id');
-    if (savedActiveId && installations.length > 0) {
-      const targetInst = installations.find(i => i.id === savedActiveId);
-      if (targetInst) {
-        setActiveInstallatieId(savedActiveId);
-        originalOnChange('installations', targetInst.details || {});
-        setView('detail');
+    const parentVerwarming = Array.isArray(data.verwarming) ? data.verwarming : [];
+    const parentVentilatie = Array.isArray(data.ventilatie) ? data.ventilatie : [];
+    const parentTapwater = Array.isArray(data.tapwater) ? data.tapwater : [];
+    const parentKoeling = Array.isArray(data.koeling) ? data.koeling : [];
+    const parentZonnepanelen = Array.isArray(data.zonnepanelen) ? data.zonnepanelen : [];
+
+    const serialized = JSON.stringify({
+      parentVerwarming,
+      parentVentilatie,
+      parentTapwater,
+      parentKoeling,
+      parentZonnepanelen
+    });
+
+    if (serialized === lastSerializedData.current) {
+      return;
+    }
+    lastSerializedData.current = serialized;
+
+    if (
+      parentVerwarming.length === 0 &&
+      parentVentilatie.length === 0 &&
+      parentTapwater.length === 0 &&
+      parentKoeling.length === 0 &&
+      parentZonnepanelen.length === 0
+    ) {
+      return; // Do not overwrite if parent arrays are all empty (e.g. local offline audit)
+    }
+
+    const maxLen = Math.max(
+      parentVerwarming.length,
+      parentVentilatie.length,
+      parentTapwater.length,
+      parentKoeling.length,
+      parentZonnepanelen.length
+    );
+
+    // Try to preserve any locally-saved installations (with custom ids) from localStorage
+    let savedListFromStorage: any[] = [];
+    try {
+      const clientIdKey = data.id || 'default';
+      const saved = localStorage.getItem(`mepa_installations_list_${clientIdKey}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) savedListFromStorage = parsed;
       }
-      localStorage.removeItem('installatie_active_id');
+    } catch (e) {
+      // ignore
     }
-  }, [installations]);
 
-  const [ventilatorSelection, setVentilatorSelection] = useState<string>('Nominaal vermogen');
+    const loadedInstallationsList = [];
+    for (let i = 0; i < maxLen; i++) {
+      // Prefer preserving id from savedListFromStorage if available at same index
+      const savedAtIndex = savedListFromStorage[i];
+      const instId = savedAtIndex && savedAtIndex.id ? savedAtIndex.id : String(i + 1);
+
+      const verw = parentVerwarming.find(x => String(x.installation_id) === String(instId))
+        || (savedAtIndex?.dbVerwarmingId ? parentVerwarming.find(x => x.id === savedAtIndex.dbVerwarmingId) : null)
+        || (parentVerwarming[i] && !parentVerwarming[i].installation_id ? parentVerwarming[i] : {});
+        
+      const vent = parentVentilatie.find(x => String(x.installation_id) === String(instId))
+        || (savedAtIndex?.dbVentilatieId ? parentVentilatie.find(x => x.id === savedAtIndex.dbVentilatieId) : null)
+        || (parentVentilatie[i] && !parentVentilatie[i].installation_id ? parentVentilatie[i] : {});
+        
+      const tap = parentTapwater.find(x => String(x.installation_id) === String(instId))
+        || (savedAtIndex?.dbTapwaterId ? parentTapwater.find(x => x.id === savedAtIndex.dbTapwaterId) : null)
+        || (parentTapwater[i] && !parentTapwater[i].installation_id ? parentTapwater[i] : {});
+        
+      const koel = parentKoeling.find(x => String(x.installation_id) === String(instId))
+        || (savedAtIndex?.dbKoelingId ? parentKoeling.find(x => x.id === savedAtIndex.dbKoelingId) : null)
+        || (parentKoeling[i] && !parentKoeling[i].installation_id ? parentKoeling[i] : {});
+        
+      const zon = parentZonnepanelen.find(x => String(x.installation_id) === String(instId))
+        || (savedAtIndex?.dbZonnepanelenId ? parentZonnepanelen.find(x => x.id === savedAtIndex.dbZonnepanelenId) : null)
+        || (parentZonnepanelen[i] && !parentZonnepanelen[i].installation_id ? parentZonnepanelen[i] : {});
+
+      const existingInst = installations.find(item => item.id === instId) || savedAtIndex;
+      const existingDetails = existingInst ? existingInst.details : {};
+      const filesObj: Record<string, any> = {};
+      if (existingDetails) {
+        Object.keys(existingDetails).forEach(key => {
+          if (key.startsWith('files_') || key.startsWith('selectedPhotoIndex_')) {
+            filesObj[key] = existingDetails[key];
+          }
+        });
+      }
+
+      loadedInstallationsList.push({
+        id: instId,
+        dbVerwarmingId: verw.id,
+        dbVentilatieId: vent.id,
+        dbTapwaterId: tap.id,
+        dbKoelingId: koel.id,
+        dbZonnepanelenId: zon.id,
+        ventilatieName: vent.merk_type || '',
+        verwarmingName: verw.merk_type || '',
+        tapwaterName: tap.merk_type || '',
+        koelingName: koel.merk_type || '',
+        zonneName: zon.merk_type || '',
+        details: {
+          ...filesObj,
+          field_flags: verw.field_flags || vent.field_flags || tap.field_flags || koel.field_flags || zon.field_flags,
+          ventSysteem: vent.systeem,
+          ventMerkType: vent.merk_type,
+          ventSpecsBcrg: vent.specs_bcrg,
+          ventVentilatiesysteem: vent.ventilatiesysteem,
+          ventSubsysteem: vent.subsysteem,
+          ventLuchtdichtheid: existingDetails?.ventLuchtdichtheid ?? vent.luchtdichtheid,
+          ventVentilatoren: existingDetails?.ventVentilatoren ?? vent.ventilatoren,
+          ventFlowRate: existingDetails?.ventFlowRate ?? vent.flow_rate,
+          ventTypeVentilator: vent.type_ventilator,
+          ventCode: vent.code,
+          ventDemandControl: vent.demand_control,
+          ventIdentiekeSystemen: vent.identieke_systemen,
+          ventHrEfficiency: vent.hr_efficiency,
+          ventNomPower: vent.nom_power,
+          ventMotorType: vent.motor_type,
+          ventFabrication: vent.fabrication,
+          ventBypass: vent.bypass,
+          ventTypeToestel: vent.type_toestel,
+
+          verwarmSysteem: verw.systeem,
+          verwarmMerkType: verw.merk_type,
+          verwarmSpecsBcrg: verw.specs_bcrg,
+          verwarmTypeopwekker: verw.type_opwekker,
+          verwarmTypeToestel: verw.type_toestel,
+          verwarmDistributiemedium: verw.distributiemedium,
+          verwarmWatertemprater: verw.water_temp,
+          verwarmAfgiftesysteem: verw.afgiftesysteem,
+          verwarmCode: verw.code,
+          verwarmRegeling: verw.regeling,
+          verwarmIdentiekeSystemen: verw.identieke_systemen,
+          verwarmDistributietype: verw.distributietype,
+          verwarmHrKlasse: verw.hr_klasse,
+          verwarmPower: verw.power,
+          verwarmWaterzijdigIngeeregeld: verw.waterzijdig_ingeregeld,
+
+          tapSysteem: tap.systeem,
+          tapMerkType: tap.merk_type,
+          tapSpecsBcrg: tap.specs_bcrg,
+          tapTypeInstallatie: tap.type_installatie,
+          tapTypeOpwekker: tap.type_opwekker,
+          tapTypeToestel: tap.type_toestel,
+          tapCode: tap.code,
+          tapAfgifteKeuken: tap.afgifte_keuken,
+          tapAfgifteBadkamer: tap.afgifte_badkamer,
+          tapCirculatieleiding: tap.circulatieleiding,
+          tapDwtw: tap.dwtw,
+          tapIdentiekeSystemen: tap.identieke_systemen,
+
+          koelSysteem: koel.systeem,
+          koelMerkType: koel.merk_type,
+          koelSpecsBcrg: koel.specs_bcrg,
+          koelTypeInstallatie: koel.type_installatie,
+          koelExpansie: koel.expansie,
+          koelCode: koel.code,
+          koelDistributiemedium: koel.distributiemedium,
+          koelWatertemprater: koel.water_temp,
+          koelAfgiftesysteem: koel.afgiftesysteem,
+          koelRegeling: koel.regeling,
+          koelIdentiekeSystemen: koel.identieke_systemen,
+          koelGeneratorsCount: koel.generators_count,
+          koelMainCirculationPump: koel.main_circulation_pump,
+          koelTypeToestel: koel.type_toestel,
+
+          zonSysteem: zon.systeem,
+          zonMerkType: zon.merk_type,
+          zonSpecsBcrg: zon.specs_bcrg,
+          zonAantal: zon.aantal,
+          zonHellingshook: zon.hellingshook,
+          zonCode: zon.code,
+          zonOppPerPanelen: zon.opp_per_panelen,
+          zonWattpiekvermogen: zon.wattpiekvermogen,
+          zonBouwintegratie: zon.bouwintegratie,
+          zonIdentiekeSystemen: zon.identieke_systemen,
+          zonTypeToestel: zon.type_toestel,
+          zonOrientatie: zon.orientatie
+        }
+      });
+    }
+
+    if (Date.now() - lastChildUpdateRef.current < 3000) {
+      console.log('[INSTALLATIONS] skipping parent sync - child update in flight');
+      return;
+    }
+
+    if (loadedInstallationsList.length > 0) {
+      const differingKeys: any[] = [];
+      const isIdentical = loadedInstallationsList.length === installations.length &&
+        loadedInstallationsList.every((inst, idx) => {
+          const cur = installations[idx];
+          if (!cur) return false;
+          if (String(cur.id) !== String(inst.id)) return false;
+          
+          const keys = new Set([...Object.keys(cur.details || {}), ...Object.keys(inst.details || {})]);
+          for (const key of keys) {
+            if (key.startsWith('files_') || key.startsWith('selectedPhotoIndex_') || key === 'field_flags') {
+              continue;
+            }
+            const val1 = cur.details?.[key];
+            const val2 = inst.details?.[key];
+            const str1 = val1 === null || val1 === undefined ? '' : String(val1);
+            const str2 = val2 === null || val2 === undefined ? '' : String(val2);
+            if (str1 !== str2) {
+              differingKeys.push({ key, str1, str2 });
+            }
+          }
+          return differingKeys.length === 0;
+        });
+
+      if (differingKeys.length > 0) {
+        console.log('[INSTALLATIONS] differing keys preventing identical sync:', differingKeys);
+      }
+
+      if (isIdentical) {
+        return;
+      }
+
+      console.log('[INSTALLATIONS] sync from parent arrays, loaded ids=', loadedInstallationsList.map(i=>i.id));
+      isSyncingFromParentRef.current = true;
+      setInstallations(loadedInstallationsList);
+      const clientIdKey = data.id || 'default';
+      localStorage.setItem(`mepa_installations_list_${clientIdKey}`, JSON.stringify(loadedInstallationsList));
+      
+      const savedActiveId = localStorage.getItem('installatie_active_id');
+      const targetId = savedActiveId || activeInstallatieId || '1';
+      const activeInst = loadedInstallationsList.find(i => i.id === targetId) || loadedInstallationsList[0];
+      if (activeInst && activeInst.details) {
+        originalOnChange(`installations.${targetId}`, activeInst.details);
+      }
+    }
+  }, [
+    data.clientId,
+    data.verwarming,
+    data.ventilatie,
+    data.tapwater,
+    data.koeling,
+    data.zonnepanelen
+  ]);
+
+  useEffect(() => {
+    const savedActiveId = localStorage.getItem('installatie_active_id_current') || localStorage.getItem('installatie_active_id');
+    let currentActiveId = activeInstallatieId;
+    if (savedActiveId && installations.length > 0) {
+      const targetInst = installations.find(i => String(i.id) === String(savedActiveId));
+      if (targetInst) {
+        currentActiveId = savedActiveId;
+        if (String(activeInstallatieId) !== String(savedActiveId)) {
+          setActiveInstallatieId(savedActiveId);
+          setView('detail');
+        }
+      }
+    }
+
+    if (isSyncingFromParentRef.current) {
+      // Skip notifying parent for the initial sync from parent arrays to avoid feedback loop
+      isSyncingFromParentRef.current = false;
+      return;
+    }
+
+    if (installations.length > 0 && currentActiveId) {
+      const activeInst = installations.find(i => String(i.id) === String(currentActiveId));
+      if (activeInst && activeInst.details && Object.keys(activeInst.details).length > 0) {
+        // Only notify parent if details differ from currently received parent data to avoid loops
+        try {
+          const same = isSameDetails(activeInst.details, data.installations);
+          console.log('[INSTALLATIONS] activeInst.details vs data.installations same=', same);
+          if (!same) {
+            console.log('[INSTALLATIONS] notifying parent with installations', currentActiveId);
+            originalOnChange(`installations.${currentActiveId}`, activeInst.details);
+          }
+        } catch (e) {
+          originalOnChange(`installations.${currentActiveId}`, activeInst.details);
+        }
+      }
+    }
+  }, [installations, activeInstallatieId]);
+
+  const [ventilatorSelection, setVentilatorSelection] = useState<string>(
+    activeInstDetails?.ventVentilatoren || data.installations?.ventVentilatoren || 'Nominaal vermogen'
+  );
   const getVentSysteemType = (val?: string) => {
     if (!val) return 'C';
-    const cleaned = val.replace(/Type\s+/i, '').trim();
-    return ['A', 'B', 'C', 'D', 'E'].includes(cleaned) ? cleaned : 'C';
+    const str = String(val).trim();
+    if (str.startsWith('Type ')) {
+      const letter = str.substring(5, 6).toUpperCase();
+      if (['A', 'B', 'C', 'D', 'E'].includes(letter)) return letter;
+    }
+    const match = str.match(/\b([A-E])\b/i) || str.match(/^([A-E])/i);
+    if (match) return match[1].toUpperCase();
+    if (str.toLowerCase().includes('natuurlijk')) return 'A';
+    if (str.toLowerCase().includes('mechanisch')) return 'C';
+    if (str.toLowerCase().includes('wtw') || str.toLowerCase().includes('balans')) return 'D';
+    return 'C';
   };
 
   const [ventSysteemType, setVentSysteemType] = useState<string>(
@@ -301,9 +819,50 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
       setPvType(data.installations.zonSysteem || 'PV-panelen');
       setHeatingSystemType(data.installations.verwarmTypeToestel || 'Individueel');
       setDistributieMedium(data.installations.verwarmDistributiemedium || 'Water');
-      setVentilatorSelection(data.installations.ventVentilatoren || 'Nominaal vermogen');
     }
   }, [data.installations]);
+
+  useEffect(() => {
+    const selection =
+      activeInstDetails?.ventVentilatoren ||
+      data.installations?.ventVentilatoren ||
+      'Nominaal vermogen';
+    setVentilatorSelection(selection);
+  }, [activeInstallatieId, activeInstDetails?.ventVentilatoren, data.installations?.ventVentilatoren]);
+
+  const effectiveVentilatorSelection =
+    ventilatorSelection ||
+    activeInstDetails?.ventVentilatoren ||
+    data.installations?.ventVentilatoren ||
+    'Nominaal vermogen';
+
+  useEffect(() => {
+    if (!data.installations) return;
+    const activeId = activeInstallatieId || '1';
+
+    setInstallations(prev => {
+      const target = prev.find(i => String(i.id) === String(activeId));
+      if (target && isSameDetails(target.details, data.installations)) {
+        return prev;
+      }
+      const next = prev.map(inst => {
+        if (String(inst.id) === String(activeId)) {
+          return {
+            ...inst,
+            ventilatieName: data.installations?.ventMerkType || inst.ventilatieName,
+            verwarmingName: data.installations?.verwarmMerkType || inst.verwarmingName,
+            tapwaterName: data.installations?.tapMerkType || inst.tapwaterName,
+            koelingName: data.installations?.koelMerkType || inst.koelingName,
+            zonneName: data.installations?.zonMerkType || inst.zonneName,
+            details: { ...data.installations }
+          };
+        }
+        return inst;
+      });
+      safeSaveInstallations(next);
+      return next;
+    });
+  }, [data.installations, activeInstallatieId]);
 
   const categories = [
     { id: 'Ventilatie', label: t('installations.ventilatie') },
@@ -388,11 +947,21 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
         zonIdentiekeSystemen: '1'
       }
     };
+    lastChildUpdateRef.current = Date.now();
     setInstallations(prev => {
       const next = [...prev, newInst];
       safeSaveInstallations(next);
       return next;
     });
+    // Make the new installation active and propagate its details to parent data
+    setActiveInstallatieId(newId);
+    setExpandedInstIds(prev => ({ ...prev, [newId]: true }));
+    try {
+      // propagate to parent with explicit installation id so BackOfficePortal applies to this id
+      originalOnChange(`installations.${newId}`, newInst.details);
+    } catch (e) {
+      // originalOnChange may be initialized later in render cycle; ignore if not yet available
+    }
   };
 
   const getUniqueCopyName = (originalName: string, existingNames: string[]) => {
@@ -453,6 +1022,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
         details: newDetails
       };
 
+      lastChildUpdateRef.current = Date.now();
       setInstallations(prev => {
         const next = [...prev, newInst];
         safeSaveInstallations(next);
@@ -463,9 +1033,24 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
 
   const handleDeleteInstallatie = (id: string) => {
     if (installations.length > 1) {
+      setDeleteConfirmId(id);
+    }
+  };
+
+  const executeDelete = (id: string) => {
+    lastChildUpdateRef.current = Date.now();
+    setDeleteConfirmId(null);
+    setIsDeleting(true);
+    
+    setTimeout(() => {
       setInstallations(prev => {
-        const next = prev.filter(inst => inst.id !== id);
+        const next = prev.filter(inst => String(inst.id) !== String(id));
         safeSaveInstallations(next);
+        const nextActiveId = String(activeInstallatieId) === String(id) ? next[0]?.id : activeInstallatieId;
+        if (nextActiveId) {
+          setActiveInstallatieId(String(nextActiveId));
+          localStorage.setItem('installatie_active_id_current', String(nextActiveId));
+        }
         return next;
       });
       setFlags(prev => {
@@ -477,8 +1062,16 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
         });
         return next;
       });
-    }
+      // Send detailed delete payload with category info
+      originalOnChange('installations.__delete__', { id, category: selectedCategory });
+      setIsDeleting(false);
+      setShowDeleteSuccess(true);
+      setTimeout(() => {
+        setShowDeleteSuccess(false);
+      }, 3000);
+    }, 1200);
   };
+
 
   const getFullName = (inst: any) => {
     const vent = inst.ventilatieName || t('installations.ventilatie');
@@ -490,29 +1083,61 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
   };
 
   const handleFieldChange = (path: string, val: any) => {
-    originalOnChange(path, val);
+    // Expected path: installations.{id}.{field}
+    const match = path.match(/^installations\.([^\.]+)\.(.+)$/);
+    if (!match) {
+      // Fallback for non-installation paths
+      originalOnChange(path, val);
+      return;
+    }
+    const [, id, key] = match;
 
-    if (!activeInstallatieId) return;
-    const key = path.replace('installations.', '');
+    const updatedList = installations.map(inst => {
+      if (String(inst.id) === String(id)) {
+        const updatedDetails = {
+          ...(inst.details || {}),
+          [key]: val,
+        };
+        let extra = {};
+        if (key === 'ventMerkType') extra = { ventilatieName: val };
+        else if (key === 'verwarmMerkType') extra = { verwarmingName: val };
+        else if (key === 'tapMerkType') extra = { tapwaterName: val };
+        else if (key === 'koelMerkType') extra = { koelingName: val };
+        else if (key === 'zonMerkType') extra = { zonneName: val };
+        return { ...inst, ...extra, details: updatedDetails };
+      }
+      return inst;
+    });
+
+    lastChildUpdateRef.current = Date.now();
+    safeSaveInstallations(updatedList);
+    setInstallations(updatedList);
+
+    // Notify parent with the exact path
+    originalOnChange(path, val);
+  };
+
+  const updateComponentName = (id: string, field: string, value: string) => {
+    const fieldToDetailKeyMap: Record<string, string> = {
+      ventilatieName: 'ventMerkType',
+      verwarmingName: 'verwarmMerkType',
+      tapwaterName: 'tapMerkType',
+      koelingName: 'koelMerkType',
+      zonneName: 'zonMerkType',
+    };
+    const detailKey = fieldToDetailKeyMap[field];
 
     setInstallations(prev => {
       const next = prev.map(inst => {
-        if (inst.id === activeInstallatieId) {
-          const updatedDetails = {
+        if (String(inst.id) === String(id)) {
+          const updatedDetails = detailKey ? {
             ...(inst.details || {}),
-            [key]: val
-          };
-
-          let extra = {};
-          if (key === 'ventMerkType') extra = { ventilatieName: val };
-          else if (key === 'verwarmMerkType') extra = { verwarmingName: val };
-          else if (key === 'tapMerkType') extra = { tapwaterName: val };
-          else if (key === 'koelMerkType') extra = { koelingName: val };
-          else if (key === 'zonMerkType') extra = { zonneName: val };
+            [detailKey]: value
+          } : (inst.details || {});
 
           return {
             ...inst,
-            ...extra,
+            [field]: value,
             details: updatedDetails
           };
         }
@@ -521,21 +1146,13 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
       safeSaveInstallations(next);
       return next;
     });
-  };
-
-  const updateComponentName = (id: string, field: string, value: string) => {
-    setInstallations(prev => {
-      const next = prev.map(inst => inst.id === id ? { ...inst, [field]: value } : inst);
-      safeSaveInstallations(next);
-      return next;
-    });
 
     const fieldToPathMap: Record<string, string> = {
-      ventilatieName: 'installations.ventMerkType',
-      verwarmingName: 'installations.verwarmMerkType',
-      tapwaterName: 'installations.tapMerkType',
-      koelingName: 'installations.koelMerkType',
-      zonneName: 'installations.zonMerkType',
+      ventilatieName: `installations.${id}.ventMerkType`,
+      verwarmingName: `installations.${id}.verwarmMerkType`,
+      tapwaterName: `installations.${id}.tapMerkType`,
+      koelingName: `installations.${id}.koelMerkType`,
+      zonneName: `installations.${id}.zonMerkType`,
     };
     if (fieldToPathMap[field]) {
       originalOnChange(fieldToPathMap[field], value);
@@ -543,19 +1160,92 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
   };
 
   // Shadow the prop onChange to intercept edits locally
-  const shadowedOnChange = (path: string, val: any) => {
-    handleFieldChange(path, val);
+  const shadowedOnChange = (path: string | Record<string, any>, val?: any) => {
+    if (typeof path === 'object' || path === 'photos') {
+      originalOnChange(path as any, val);
+      return;
+    }
+    let targetPath = path;
+    if (typeof path === 'string' && path.startsWith('installations.')) {
+      const parts = path.split('.');
+      if (parts.length === 2) {
+        // e.g. installations.ventMerkType -> installations.1.ventMerkType
+        targetPath = `installations.${activeInstallatieId || '1'}.${parts[1]}`;
+      }
+    }
+    handleFieldChange(targetPath, val);
   };
   const originalOnChange = onChange;
   onChange = shadowedOnChange;
 
   const getActiveInstallatieName = () => {
-    const inst = installations.find(i => i.id === activeInstallatieId);
+    const inst = installations.find(i => String(i.id) === String(activeInstallatieId));
     return inst ? getFullName(inst) : 'Ventilatie_Verwarming_Tapwater_Koeling_Zonne-panelen';
+  };
+
+  const renderDeleteModals = () => {
+    return (
+      <>
+        {deleteConfirmId && (
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/55 backdrop-blur-sm animate-in fade-in duration-300">
+            <div className="bg-white rounded-3xl p-6 max-w-md w-full mx-4 shadow-xl border border-outline-variant/10 animate-in zoom-in-95 duration-200">
+              <h3 className="text-lg font-black text-on-background uppercase tracking-wider mb-2">
+                {t('installations.confirmDeleteTitle') || 'Delete Installation'}
+              </h3>
+              <p className="text-sm text-on-surface-variant/80 font-medium mb-6 leading-relaxed">
+                {t('installations.confirmDeleteMessage') || 'Are you sure you want to delete this installation? This will permanently remove it from the audit dossier. This action cannot be undone.'}
+              </p>
+              <div className="flex gap-3 justify-end">
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmId(null)}
+                  className="px-4 py-2 text-xs font-bold text-on-surface-variant/85 hover:bg-black/5 rounded-xl transition-all uppercase tracking-wider cursor-pointer"
+                >
+                  {t('common.cancel') || 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => executeDelete(deleteConfirmId)}
+                  className="px-5 py-2.5 text-xs font-black bg-red-500 hover:bg-red-600 text-white rounded-xl shadow-sm hover:shadow transition-all uppercase tracking-wider active:scale-[0.98] cursor-pointer"
+                >
+                  {t('installations.delete') || 'Delete'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {isDeleting && (
+          <div className="fixed inset-0 z-[10000] flex flex-col items-center justify-center bg-black/65 backdrop-blur-sm animate-in fade-in duration-300">
+            <div className="flex flex-col items-center gap-4 bg-white/10 p-8 rounded-3xl border border-white/10 shadow-lg">
+              <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
+              <p className="text-xs font-black text-white uppercase tracking-wider animate-pulse">
+                Deleting Installation...
+              </p>
+            </div>
+          </div>
+        )}
+
+        {showDeleteSuccess && (
+          <div className="fixed bottom-6 right-6 z-[9999] bg-green-500 text-white rounded-2xl px-5 py-4 shadow-lg flex items-center gap-3 animate-in slide-in-from-bottom-5 fade-in duration-300">
+            <div className="bg-white/20 p-1.5 rounded-lg">
+              <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+            <div>
+              <h4 className="text-xs font-black uppercase tracking-wider">Success</h4>
+              <p className="text-xs font-semibold text-white/90">Installation deleted successfully!</p>
+            </div>
+          </div>
+        )}
+      </>
+    );
   };
 
   if (view === 'overview') {
     return (
+      <>
       <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-7xl space-y-6">
         {/* Title Header */}
         <div className="pb-2">
@@ -603,7 +1293,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                         type="button"
                         onClick={() => {
                           setActiveInstallatieId(inst.id);
-                          originalOnChange('installations', inst.details || {});
+                          originalOnChange(`installations.${inst.id}`, inst.details || {});
                           setView('detail');
                         }}
                         className="p-2 text-primary hover:bg-primary/10 rounded-xl transition-colors cursor-pointer"
@@ -644,64 +1334,50 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                           <div className="p-2 bg-gray-50 rounded-xl">
                             <div className="flex justify-between items-center mb-1">
                               <span className="text-[11px] text-on-surface-variant font-black uppercase tracking-wider">{t('installations.ventilatie')}</span>
-                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">
-                                {inst.details?.ventSysteem || 'Mechanische afvoer'}
-                              </span>
+                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">{inst.details?.ventSysteem || 'Mechanische afvoer'}</span>
                             </div>
                             <div className="pl-1 text-[11px] text-on-surface-variant/70 font-semibold">
-                              <div>{t('installations.brand')}: <span className="text-on-background font-bold ml-1">{inst.details?.ventMerkType || t('general.options.onbekend')}</span></div>
+                              <div>{t('installations.brand')}: <span className="ml-1 font-bold text-on-surface-variant">{inst.details?.ventMerkType || t('general.options.onbekend')}</span></div>
                             </div>
                           </div>
-
                           {/* Heating */}
                           <div className="p-2 bg-gray-50 rounded-xl">
                             <div className="flex justify-between items-center mb-1">
                               <span className="text-[11px] text-on-surface-variant font-black uppercase tracking-wider">{t('installations.verwarming')}</span>
-                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">
-                                {inst.details?.verwarmSysteem || 'HR-Combiketel'}
-                              </span>
+                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">{inst.details?.verwarmSysteem || 'HR-Combiketel'}</span>
                             </div>
                             <div className="pl-1 text-[11px] text-on-surface-variant/70 font-semibold">
-                              <div>{t('installations.heating.generator1')}: <span className="text-on-background font-bold ml-1">{inst.details?.verwarmMerkType || t('general.options.onbekend')}</span></div>
+                              <div>{t('installations.heating.generator1')}: <span className="ml-1 font-bold text-on-surface-variant">{inst.details?.verwarmMerkType || t('general.options.onbekend')}</span></div>
                             </div>
                           </div>
-
                           {/* Tapwater */}
                           <div className="p-2 bg-gray-50 rounded-xl">
                             <div className="flex justify-between items-center mb-1">
                               <span className="text-[11px] text-on-surface-variant font-black uppercase tracking-wider">{t('installations.tapwater.title')}</span>
-                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">
-                                {inst.details?.tapSysteem || 'Gecombineerd met CV'}
-                              </span>
+                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">{inst.details?.tapSysteem || 'Gecombineerd met CV'}</span>
                             </div>
                             <div className="pl-1 text-[11px] text-on-surface-variant/70 font-semibold">
-                              <div>{t('installations.tapwater.generatorType')}: <span className="text-on-background font-bold ml-1">{inst.details?.tapMerkType || t('general.options.onbekend')}</span></div>
+                              <div>{t('installations.tapwater.generatorType')}: <span className="ml-1 font-bold text-on-surface-variant">{inst.details?.tapMerkType || t('general.options.onbekend')}</span></div>
                             </div>
                           </div>
-
                           {/* Cooling */}
                           <div className="p-2 bg-gray-50 rounded-xl">
                             <div className="flex justify-between items-center mb-1">
                               <span className="text-[11px] text-on-surface-variant font-black uppercase tracking-wider">{t('installations.koeling')}</span>
-                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">
-                                {inst.details?.koelSysteem || 'Niet aanwezig'}
-                              </span>
+                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">{inst.details?.koelSysteem || 'Niet aanwezig'}</span>
                             </div>
                             <div className="pl-1 text-[11px] text-on-surface-variant/70 font-semibold">
-                              <div>{t('structural.brandAndType')}: <span className="text-on-background font-bold ml-1">{inst.details?.koelMerkType || '-'}</span></div>
+                              <div>{t('structural.brandAndType')}: <span className="ml-1 font-bold text-on-surface-variant">{inst.details?.koelMerkType || '-'}</span></div>
                             </div>
                           </div>
-
                           {/* Solar Panels */}
                           <div className="p-2 bg-gray-50 rounded-xl">
                             <div className="flex justify-between items-center mb-1">
                               <span className="text-[11px] text-on-surface-variant font-black uppercase tracking-wider">{t('installations.zonneEnergie')}</span>
-                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">
-                                {inst.details?.zonSysteem || 'PV-panelen'}
-                              </span>
+                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">{inst.details?.zonSysteem || 'PV-panelen'}</span>
                             </div>
                             <div className="pl-1 text-[11px] text-on-surface-variant/70 font-semibold">
-                              <div>{t('structural.brandAndType')}: <span className="text-on-background font-bold ml-1">{inst.details?.zonMerkType || '-'}</span></div>
+                              <div>{t('structural.brandAndType')}: <span className="ml-1 font-bold text-on-surface-variant">{inst.details?.zonMerkType || '-'}</span></div>
                             </div>
                           </div>
                         </div>
@@ -714,11 +1390,14 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
           ))}
         </div>
       </div>
+      {renderDeleteModals()}
+      </>
     );
   }
 
   if (view === 'table') {
     return (
+      <>
       <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-7xl space-y-6">
         <div className="flex items-center gap-4 mb-2">
           <button
@@ -798,6 +1477,8 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
           </div>
         </div>
       </div>
+      {renderDeleteModals()}
+      </>
     );
   }
 
@@ -961,11 +1642,11 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                 }
                 value={
                   activeInstallatieId ? (
-                    selectedCategory === 'Ventilatie' ? (installations.find(i => i.id === activeInstallatieId)?.ventilatieName || '') :
-                      selectedCategory === 'Verwarming' ? (installations.find(i => i.id === activeInstallatieId)?.verwarmingName || '') :
-                        selectedCategory === 'Tapwater' ? (installations.find(i => i.id === activeInstallatieId)?.tapwaterName || '') :
-                          selectedCategory === 'Koeling' ? (installations.find(i => i.id === activeInstallatieId)?.koelingName || '') :
-                            selectedCategory === 'Zonne-panelen' ? (installations.find(i => i.id === activeInstallatieId)?.zonneName || '') :
+                    selectedCategory === 'Ventilatie' ? (installations.find(i => String(i.id) === String(activeInstallatieId))?.ventilatieName || '') :
+                      selectedCategory === 'Verwarming' ? (installations.find(i => String(i.id) === String(activeInstallatieId))?.verwarmingName || '') :
+                        selectedCategory === 'Tapwater' ? (installations.find(i => String(i.id) === String(activeInstallatieId))?.tapwaterName || '') :
+                          selectedCategory === 'Koeling' ? (installations.find(i => String(i.id) === String(activeInstallatieId))?.koelingName || '') :
+                            selectedCategory === 'Zonne-panelen' ? (installations.find(i => String(i.id) === String(activeInstallatieId))?.zonneName || '') :
                               ''
                   ) : ''
                 }
@@ -1112,8 +1793,8 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                             type="number"
                             className={`input-field font-bold ${getFieldBorder('verwarmPower')}`}
                             placeholder="24"
-                            value={data.installations?.verwarmWatertemprater || ''}
-                            onChange={(e) => onChange('installations.verwarmWatertemprater', e.target.value)}
+                            value={data.installations?.verwarmPower || ''}
+                            onChange={(e) => onChange('installations.verwarmPower', e.target.value)}
                           />
                           <span className="text-xs text-on-surface-variant/60 font-bold">kW</span>
                         </div>
@@ -1185,27 +1866,19 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                       <Camera size={14} className="text-on-surface-variant/50" />
                       Foto's &amp; Documenten (Verwarming)
                     </h3>
-                    <label className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-dark text-white text-xs font-bold rounded-lg transition-all shadow-sm">
+                    <button type="button" onClick={() => { setSelectedCategory('Verwarming'); setGlobalPhotoModalOpen(true); }} className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-dark text-white text-xs font-bold rounded-lg transition-all shadow-sm">
                       <Plus size={12} />
-                      Upload
-                      <input
-                        type="file"
-                        multiple
-                        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
-                        className="hidden"
-                        onChange={handleFileUpload}
-                      />
-                    </label>
+                      Upload / Selecteer
+                    </button>
                   </div>
                   {(() => {
-                    const files: any[] = (data.installations as any)?.[getSanitizedFileKey('Verwarming')] || [];
+                    const files = getCategoryFiles('Verwarming');
                     if (files.length === 0) {
                       return (
-                        <label className="cursor-pointer flex flex-col items-center justify-center gap-2 py-8 border-2 border-dashed border-outline-variant/20 rounded-xl text-on-surface-variant/40 hover:border-outline-variant/40 hover:bg-gray-100/50 transition-all">
+                        <button type="button" onClick={() => { setSelectedCategory('Verwarming'); setGlobalPhotoModalOpen(true); }} className="w-full cursor-pointer flex flex-col items-center justify-center gap-2 py-8 border-2 border-dashed border-outline-variant/20 rounded-xl text-on-surface-variant/40 hover:border-outline-variant/40 hover:bg-gray-100/50 transition-all">
                           <Camera size={24} />
-                          <span className="text-xs font-semibold">Klik of sleep bestanden hier naartoe</span>
-                          <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className="hidden" onChange={handleFileUpload} />
-                        </label>
+                          <span className="text-xs font-semibold">Klik om foto's of documenten toe te voegen</span>
+                        </button>
                       );
                     }
                     const photos = files.filter(f => f.type?.startsWith('image/'));
@@ -1217,7 +1890,10 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                             {photos.map((f, i) => (
                               <div key={i} className="relative group/photo rounded-xl overflow-hidden border border-outline-variant/10 aspect-square bg-gray-100">
                                 <img src={f.dataUrl} alt={f.name} className="w-full h-full object-cover cursor-pointer" onClick={() => openLightbox(photos.map((p: any) => p.dataUrl), photos.indexOf(f), f.name)} />
-                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-red-600 text-white rounded-md opacity-100 lg:opacity-0 lg:group-hover/photo:opacity-100 transition-all cursor-pointer"><Trash2 size={10} /></button>
+                                <div className="absolute top-1 right-1 flex gap-1 opacity-100 transition-all">
+                                  <button type="button" title="Foto vervangen" onClick={() => { setSelectedCategory('Verwarming'); setGlobalPhotoModalOpen(true); }} className="p-1 bg-black/60 hover:bg-primary text-white rounded-md cursor-pointer"><Edit3 size={10} /></button>
+                                  <button type="button" title="Foto verwijderen" onClick={() => handleFileDelete(files.indexOf(f))} className="p-1 bg-black/60 hover:bg-red-600 text-white rounded-md cursor-pointer"><Trash2 size={10} /></button>
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -1233,7 +1909,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                                   <p className="text-xs font-bold text-on-surface truncate">{f.name}</p>
                                   <p className="text-[10px] text-on-surface-variant/50">{f.size}</p>
                                 </div>
-                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="opacity-100 lg:opacity-0 lg:group-hover/doc:opacity-100 p-1.5 hover:bg-red-100 text-red-500 rounded-lg transition-all"><Trash2 size={12} /></button>
+                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="opacity-100 p-1.5 hover:bg-red-100 text-red-500 rounded-lg transition-all"><Trash2 size={12} /></button>
                               </div>
                             ))}
                           </div>
@@ -1281,7 +1957,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                             value={data.installations?.tapTypeToestel || 'Keukengeiser'}
                             onChange={(e) => onChange('installations.tapTypeToestel', e.target.value)}
                           >
-                            <option value="Keukengeiser">{t('installations.tapwater.kitchenKitchenGeyser') || t('installations.tapwater.kitchenGeyser')}</option>
+                            <option value="Keukengeiser">{t('installations.tapwater.kitchenGeyser') || 'Keukengeiser'}</option>
                             <option value="Gasgestookt warmwatertoestel (Badgeiser)">{t('installations.tapwater.bathGeyser')}</option>
                             <option value="Gasgestookt combitoestel">{t('installations.tapwater.gasCombi')}</option>
                             <option value="(micro) WKK">{t('installations.tapwater.microChp')}</option>
@@ -1382,21 +2058,19 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                       <Camera size={14} className="text-on-surface-variant/50" />
                       Foto's &amp; Documenten (Tapwater)
                     </h3>
-                    <label className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-dark text-white text-xs font-bold rounded-lg transition-all shadow-sm">
+                    <button type="button" onClick={() => { setSelectedCategory('Tapwater'); setGlobalPhotoModalOpen(true); }} className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-dark text-white text-xs font-bold rounded-lg transition-all shadow-sm">
                       <Plus size={12} />
-                      Upload
-                      <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className="hidden" onChange={handleFileUpload} />
-                    </label>
+                      Upload / Selecteer
+                    </button>
                   </div>
                   {(() => {
-                    const files: any[] = (data.installations as any)?.[getSanitizedFileKey('Tapwater')] || [];
+                    const files = getCategoryFiles('Tapwater');
                     if (files.length === 0) {
                       return (
-                        <label className="cursor-pointer flex flex-col items-center justify-center gap-2 py-8 border-2 border-dashed border-outline-variant/20 rounded-xl text-on-surface-variant/40 hover:border-outline-variant/40 hover:bg-gray-100/50 transition-all">
+                        <button type="button" onClick={() => { setSelectedCategory('Tapwater'); setGlobalPhotoModalOpen(true); }} className="w-full cursor-pointer flex flex-col items-center justify-center gap-2 py-8 border-2 border-dashed border-outline-variant/20 rounded-xl text-on-surface-variant/40 hover:border-outline-variant/40 hover:bg-gray-100/50 transition-all">
                           <Camera size={24} />
-                          <span className="text-xs font-semibold">Klik of sleep bestanden hier naartoe</span>
-                          <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className="hidden" onChange={handleFileUpload} />
-                        </label>
+                          <span className="text-xs font-semibold">Klik om foto's of documenten toe te voegen</span>
+                        </button>
                       );
                     }
                     const photos = files.filter(f => f.type?.startsWith('image/'));
@@ -1408,7 +2082,10 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                             {photos.map((f, i) => (
                               <div key={i} className="relative group/photo rounded-xl overflow-hidden border border-outline-variant/10 aspect-square bg-gray-100">
                                 <img src={f.dataUrl} alt={f.name} className="w-full h-full object-cover cursor-pointer" onClick={() => openLightbox(photos.map((p: any) => p.dataUrl), photos.indexOf(f), f.name)} />
-                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-red-600 text-white rounded-md opacity-100 lg:opacity-0 lg:group-hover/photo:opacity-100 transition-all cursor-pointer"><Trash2 size={10} /></button>
+                                <div className="absolute top-1 right-1 flex gap-1 opacity-100 transition-all">
+                                  <button type="button" title="Foto vervangen" onClick={() => { setSelectedCategory('Tapwater'); setGlobalPhotoModalOpen(true); }} className="p-1 bg-black/60 hover:bg-primary text-white rounded-md cursor-pointer"><Edit3 size={10} /></button>
+                                  <button type="button" title="Foto verwijderen" onClick={() => handleFileDelete(files.indexOf(f))} className="p-1 bg-black/60 hover:bg-red-600 text-white rounded-md cursor-pointer"><Trash2 size={10} /></button>
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -1424,7 +2101,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                                   <p className="text-xs font-bold text-on-surface truncate">{f.name}</p>
                                   <p className="text-[10px] text-on-surface-variant/50">{f.size}</p>
                                 </div>
-                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="opacity-100 lg:opacity-0 lg:group-hover/doc:opacity-100 p-1.5 hover:bg-red-100 text-red-500 rounded-lg transition-all"><Trash2 size={12} /></button>
+                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="opacity-100 p-1.5 hover:bg-red-100 text-red-500 rounded-lg transition-all"><Trash2 size={12} /></button>
                               </div>
                             ))}
                           </div>
@@ -1488,9 +2165,12 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                         <LocalSelect
                           label={t('installations.ventilation.airTightness')}
                           validationStatus={getSelectValidationStatus('ventLuchtdichtheid')}
-                          value={data.installations?.ventLuchtdichtheid || 'LUKA A,B of C'}
+                          value={activeInstDetails?.ventLuchtdichtheid || data.installations?.ventLuchtdichtheid || 'LUKA A,B of C'}
                           onChange={(e) => onChange('installations.ventLuchtdichtheid', e.target.value)}
                         >
+                          <option value="Klasse 1">Klasse 1</option>
+                          <option value="Klasse 2">Klasse 2</option>
+                          <option value="Klasse 3">Klasse 3</option>
                           <option value="LUKA A,B of C">LUKA A, B of C</option>
                           <option value="LUKA D">LUKA D</option>
                           <option value="Geen kanaal">{t('installations.ventilation.noDuct')}</option>
@@ -1548,25 +2228,25 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                               <option>Type onbekend, zelfregelende klep aanwezig, bouwjaar rekenzone</option>
                               <option>Type onbekend, zelfregelende klep aanwezig, geplaatst &gt; 2003</option>
                               <option>C3a Tijdsturing afvoer, zonder zonering</option>
-                              <option>C3b Luchtdrukgestuurde toevoer delta p &lt;= 1 PA, tijdsturing afvoer, zonder zor</option>
+                              <option>C3b Luchtdrukgestuurde toevoer delta p &lt;= 1 PA, tijdsturing afvoer, zonder zonering</option>
                               <option>C3c Tijdsturing toevoer, afvoer zonder zonering</option>
-                              <option>C4a Luchtdrukgestuurde toevoer delta p &lt;= 1 Pa, sturing op afvoer door CO2-m</option>
-                              <option>C4b CO2-sturing op the toevoer in ten minste de woonk. and de hoofdslaapk., zo</option>
-                              <option>C4c Luchtdrukgestuurde toevoer delta p &lt;= 1 Pa, sturing op afvoer door CO2-m</option>
-                              <option>C5a Luchtdrukgestuurde toevoer delta p &lt;= 1 Pa, sturing op afvoer door CO2-m</option>
-                              <option>C5b Luchtdrukgestuurde toevoer delta p &lt;= 1 Pa, sturing op afvoer door CO2-m</option>
+                              <option>C4a Luchtdrukgestuurde toevoer delta p &lt;= 1 Pa, sturing op afvoer door CO2-meting</option>
+                              <option>C4b CO2-sturing op de toevoer in ten minste de woonkamer en de hoofdslaapkamer</option>
+                              <option>C4c Luchtdrukgestuurde toevoer delta p &lt;= 1 Pa, sturing op afvoer door CO2-meting</option>
+                              <option>C5a Luchtdrukgestuurde toevoer delta p &lt;= 1 Pa, sturing op afvoer door CO2-meting</option>
+                              <option>C5b Luchtdrukgestuurde toevoer delta p &lt;= 1 Pa, sturing op afvoer door CO2-meting</option>
                             </>
                           )}
                           {ventSysteemType === 'D' && (
                             <>
                               <option>D1 Standaard</option>
-                              <option>D2 Centrale WTW-installatie zonder zoneringen and zonder sturing</option>
-                              <option>D3 Centrale WTW, sturing van afvoer CO2-meting in the WTW, geen zonering</option>
+                              <option>D2 Centrale WTW-installatie zonder zoneringen en zonder sturing</option>
+                              <option>D3 Centrale WTW, sturing van afvoer CO2-meting in de WTW, geen zonering</option>
                               <option>D4a Tijdsturing zonder zonering</option>
                               <option>D4b Tijdsturing met zonering</option>
-                              <option>D5a Centrale WTW. CO2-metingen in ten minste de woonkamer and de hoofdslaapkamer</option>
-                              <option>D5b Decentrale WTW. CO2-metingen in ten minste de woonkamer and de hoofdslaapkamer</option>
-                              <option>D5c Centrale WTW. CO2-metingen in ten minste de woon- and hoofdslaapkamer</option>
+                              <option>D5a Centrale WTW. CO2-metingen in ten minste de woonkamer en de hoofdslaapkamer</option>
+                              <option>D5b Decentrale WTW. CO2-metingen in ten minste de woonkamer en de hoofdslaapkamer</option>
+                              <option>D5c Centrale WTW. CO2-metingen in ten minste de woon- en hoofdslaapkamer</option>
                             </>
                           )}
                           {ventSysteemType === 'E' && (
@@ -1609,10 +2289,21 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                         <LocalSelect
                           label={t('installations.ventilation.fans')}
                           validationStatus={getSelectValidationStatus('ventVentilatoren')}
-                          value={data.installations?.ventVentilatoren || 'Nominaal vermogen'}
+                          value={effectiveVentilatorSelection}
                           onChange={(e) => {
-                            setVentilatorSelection(e.target.value);
-                            onChange('installations.ventVentilatoren', e.target.value);
+                            const nextSelection = e.target.value;
+                            setVentilatorSelection(nextSelection);
+                            onChange('installations.ventVentilatoren', nextSelection);
+                            if (nextSelection === 'Kwaliteitsverklaring') {
+                              onChange('installations.ventNomPower', '');
+                            }
+                            if (nextSelection === 'Nominaal vermogen') {
+                              onChange('installations.ventFlowRate', '');
+                            }
+                            if (nextSelection === 'Onbekend') {
+                              onChange('installations.ventNomPower', '');
+                              onChange('installations.ventFlowRate', '');
+                            }
                           }}
                         >
                           <option value="Nominaal vermogen">{t('installations.ventilation.fansNominal')}</option>
@@ -1622,33 +2313,31 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                         </LocalSelect>
                       </FieldGroup>
 
-                      {ventilatorSelection === 'Nominaal vermogen' && (
+                      {effectiveVentilatorSelection === 'Kwaliteitsverklaring' && (
+                        <FieldGroup label={renderLabelWithFlags('ventFlowRate', t('installations.ventilation.flowRateKnown'))}>
+                          <input
+                            type="number"
+                            className={`input-field font-bold ${getFieldBorder('ventFlowRate')}`}
+                            placeholder="Debiet"
+                            value={activeInstDetails?.ventFlowRate ?? data.installations?.ventFlowRate ?? ''}
+                            onChange={(e) => onChange('installations.ventFlowRate', e.target.value)}
+                          />
+                        </FieldGroup>
+                      )}
+
+                      {(effectiveVentilatorSelection === 'Nominaal vermogen' || effectiveVentilatorSelection === 'Nominaal vermogen onbekend') && (
                         <FieldGroup label={renderLabelWithFlags('ventNomPower', t('installations.ventilation.power'))}>
                           <input
                             type="number"
                             className={`input-field font-bold ${getFieldBorder('ventNomPower')}`}
                             placeholder="35"
-                            value={data.installations?.ventNomPower || ''}
+                            value={activeInstDetails?.ventNomPower ?? data.installations?.ventNomPower ?? ''}
                             onChange={(e) => onChange('installations.ventNomPower', e.target.value)}
                           />
                         </FieldGroup>
                       )}
 
-                      {ventilatorSelection === 'Kwaliteitsverklaring' && (
-                        <div className="space-y-4 pt-2 border-t border-outline-variant/10">
-                          <FieldGroup label={renderLabelWithFlags('ventNomPower', t('installations.ventilation.flowRateKnown'))}>
-                            <input
-                              type="number"
-                              className={`input-field font-bold ${getFieldBorder('ventNomPower')}`}
-                              placeholder="Integer"
-                              value={data.installations?.ventNomPower || ''}
-                              onChange={(e) => onChange('installations.ventNomPower', e.target.value)}
-                            />
-                          </FieldGroup>
-                        </div>
-                      )}
-
-                      {ventilatorSelection === 'Onbekend' && (
+                      {effectiveVentilatorSelection === 'Onbekend' && (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           <FieldGroup label={renderLabelWithFlags('ventMotorType', t('installations.ventilation.motorType'))}>
                             <LocalSelect
@@ -1688,21 +2377,19 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                       <Camera size={14} className="text-on-surface-variant/50" />
                       Foto's &amp; Documenten (Ventilatie)
                     </h3>
-                    <label className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-dark text-white text-xs font-bold rounded-lg transition-all shadow-sm">
+                    <button type="button" onClick={() => { setSelectedCategory('Ventilatie'); setGlobalPhotoModalOpen(true); }} className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-dark text-white text-xs font-bold rounded-lg transition-all shadow-sm">
                       <Plus size={12} />
-                      Upload
-                      <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className="hidden" onChange={handleFileUpload} />
-                    </label>
+                      Upload / Selecteer
+                    </button>
                   </div>
                   {(() => {
-                    const files: any[] = (data.installations as any)?.[getSanitizedFileKey('Ventilatie')] || [];
+                    const files = getCategoryFiles('Ventilatie');
                     if (files.length === 0) {
                       return (
-                        <label className="cursor-pointer flex flex-col items-center justify-center gap-2 py-8 border-2 border-dashed border-outline-variant/20 rounded-xl text-on-surface-variant/40 hover:border-outline-variant/40 hover:bg-gray-100/50 transition-all">
+                        <button type="button" onClick={() => { setSelectedCategory('Ventilatie'); setGlobalPhotoModalOpen(true); }} className="w-full cursor-pointer flex flex-col items-center justify-center gap-2 py-8 border-2 border-dashed border-outline-variant/20 rounded-xl text-on-surface-variant/40 hover:border-outline-variant/40 hover:bg-gray-100/50 transition-all">
                           <Camera size={24} />
-                          <span className="text-xs font-semibold">Klik of sleep bestanden hier naartoe</span>
-                          <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className="hidden" onChange={handleFileUpload} />
-                        </label>
+                          <span className="text-xs font-semibold">Klik om foto's of documenten toe te voegen</span>
+                        </button>
                       );
                     }
                     const photos = files.filter(f => f.type?.startsWith('image/'));
@@ -1714,7 +2401,10 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                             {photos.map((f, i) => (
                               <div key={i} className="relative group/photo rounded-xl overflow-hidden border border-outline-variant/10 aspect-square bg-gray-100">
                                 <img src={f.dataUrl} alt={f.name} className="w-full h-full object-cover cursor-pointer" onClick={() => openLightbox(photos.map((p: any) => p.dataUrl), photos.indexOf(f), f.name)} />
-                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-red-600 text-white rounded-md opacity-100 lg:opacity-0 lg:group-hover/photo:opacity-100 transition-all cursor-pointer"><Trash2 size={10} /></button>
+                                <div className="absolute top-1 right-1 flex gap-1 opacity-100 transition-all">
+                                  <button type="button" title="Foto vervangen" onClick={() => { setSelectedCategory('Ventilatie'); setGlobalPhotoModalOpen(true); }} className="p-1 bg-black/60 hover:bg-primary text-white rounded-md cursor-pointer"><Edit3 size={10} /></button>
+                                  <button type="button" title="Foto verwijderen" onClick={() => handleFileDelete(files.indexOf(f))} className="p-1 bg-black/60 hover:bg-red-600 text-white rounded-md cursor-pointer"><Trash2 size={10} /></button>
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -1730,7 +2420,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                                   <p className="text-xs font-bold text-on-surface truncate">{f.name}</p>
                                   <p className="text-[10px] text-on-surface-variant/50">{f.size}</p>
                                 </div>
-                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="opacity-100 lg:opacity-0 lg:group-hover/doc:opacity-100 p-1.5 hover:bg-red-100 text-red-500 rounded-lg transition-all"><Trash2 size={12} /></button>
+                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="opacity-100 p-1.5 hover:bg-red-100 text-red-500 rounded-lg transition-all"><Trash2 size={12} /></button>
                               </div>
                             ))}
                           </div>
@@ -1847,7 +2537,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                         label={t('installations.cooling.control')}
                         validationStatus={getSelectValidationStatus('koelRegeling')}
                         value={data.installations?.koelRegeling || 'Standalone regeling'}
-                        onChange={(e) => onChange('koelRegeling', e.target.value)}
+                        onChange={(e) => onChange('installations.koelRegeling', e.target.value)}
                       >
                         <option value="Standalone regeling">{t('installations.cooling.ctrlStandalone')}</option>
                         <option value="Centrale regeling">{t('installations.cooling.ctrlCentral')}</option>
@@ -1864,21 +2554,19 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                       <Camera size={14} className="text-on-surface-variant/50" />
                       Foto's &amp; Documenten (Koeling)
                     </h3>
-                    <label className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-dark text-white text-xs font-bold rounded-lg transition-all shadow-sm">
+                    <button type="button" onClick={() => { setSelectedCategory('Koeling'); setGlobalPhotoModalOpen(true); }} className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-dark text-white text-xs font-bold rounded-lg transition-all shadow-sm">
                       <Plus size={12} />
-                      Upload
-                      <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className="hidden" onChange={handleFileUpload} />
-                    </label>
+                      Upload / Selecteer
+                    </button>
                   </div>
                   {(() => {
-                    const files: any[] = (data.installations as any)?.[getSanitizedFileKey('Koeling')] || [];
+                    const files = getCategoryFiles('Koeling');
                     if (files.length === 0) {
                       return (
-                        <label className="cursor-pointer flex flex-col items-center justify-center gap-2 py-8 border-2 border-dashed border-outline-variant/20 rounded-xl text-on-surface-variant/40 hover:border-outline-variant/40 hover:bg-gray-100/50 transition-all">
+                        <button type="button" onClick={() => { setSelectedCategory('Koeling'); setGlobalPhotoModalOpen(true); }} className="w-full cursor-pointer flex flex-col items-center justify-center gap-2 py-8 border-2 border-dashed border-outline-variant/20 rounded-xl text-on-surface-variant/40 hover:border-outline-variant/40 hover:bg-gray-100/50 transition-all">
                           <Camera size={24} />
-                          <span className="text-xs font-semibold">Klik of sleep bestanden hier naartoe</span>
-                          <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className="hidden" onChange={handleFileUpload} />
-                        </label>
+                          <span className="text-xs font-semibold">Klik om foto's of documenten toe te voegen</span>
+                        </button>
                       );
                     }
                     const photos = files.filter(f => f.type?.startsWith('image/'));
@@ -1890,7 +2578,10 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                             {photos.map((f, i) => (
                               <div key={i} className="relative group/photo rounded-xl overflow-hidden border border-outline-variant/10 aspect-square bg-gray-100">
                                 <img src={f.dataUrl} alt={f.name} className="w-full h-full object-cover cursor-pointer" onClick={() => openLightbox(photos.map((p: any) => p.dataUrl), photos.indexOf(f), f.name)} />
-                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-red-600 text-white rounded-md opacity-100 lg:opacity-0 lg:group-hover/photo:opacity-100 transition-all cursor-pointer"><Trash2 size={10} /></button>
+                                <div className="absolute top-1 right-1 flex gap-1 opacity-100 transition-all">
+                                  <button type="button" title="Foto vervangen" onClick={() => { setSelectedCategory('Koeling'); setGlobalPhotoModalOpen(true); }} className="p-1 bg-black/60 hover:bg-primary text-white rounded-md cursor-pointer"><Edit3 size={10} /></button>
+                                  <button type="button" title="Foto verwijderen" onClick={() => handleFileDelete(files.indexOf(f))} className="p-1 bg-black/60 hover:bg-red-600 text-white rounded-md cursor-pointer"><Trash2 size={10} /></button>
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -1906,7 +2597,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                                   <p className="text-xs font-bold text-on-surface truncate">{f.name}</p>
                                   <p className="text-[10px] text-on-surface-variant/50">{f.size}</p>
                                 </div>
-                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="opacity-100 lg:opacity-0 lg:group-hover/doc:opacity-100 p-1.5 hover:bg-red-100 text-red-500 rounded-lg transition-all"><Trash2 size={12} /></button>
+                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="opacity-100 p-1.5 hover:bg-red-100 text-red-500 rounded-lg transition-all"><Trash2 size={12} /></button>
                               </div>
                             ))}
                           </div>
@@ -2016,21 +2707,19 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                       <Camera size={14} className="text-on-surface-variant/50" />
                       Foto's &amp; Documenten (Zonne-panelen)
                     </h3>
-                    <label className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-dark text-white text-xs font-bold rounded-lg transition-all shadow-sm">
+                    <button type="button" onClick={() => { setSelectedCategory('Zonne-panelen'); setGlobalPhotoModalOpen(true); }} className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-dark text-white text-xs font-bold rounded-lg transition-all shadow-sm">
                       <Plus size={12} />
-                      Upload
-                      <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className="hidden" onChange={handleFileUpload} />
-                    </label>
+                      Upload / Selecteer
+                    </button>
                   </div>
                   {(() => {
-                    const files: any[] = (data.installations as any)?.[getSanitizedFileKey('Zonne-panelen')] || [];
+                    const files = getCategoryFiles('Zonne-panelen');
                     if (files.length === 0) {
                       return (
-                        <label className="cursor-pointer flex flex-col items-center justify-center gap-2 py-8 border-2 border-dashed border-outline-variant/20 rounded-xl text-on-surface-variant/40 hover:border-outline-variant/40 hover:bg-gray-100/50 transition-all">
+                        <button type="button" onClick={() => { setSelectedCategory('Zonne-panelen'); setGlobalPhotoModalOpen(true); }} className="w-full cursor-pointer flex flex-col items-center justify-center gap-2 py-8 border-2 border-dashed border-outline-variant/20 rounded-xl text-on-surface-variant/40 hover:border-outline-variant/40 hover:bg-gray-100/50 transition-all">
                           <Camera size={24} />
-                          <span className="text-xs font-semibold">Klik of sleep bestanden hier naartoe</span>
-                          <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className="hidden" onChange={handleFileUpload} />
-                        </label>
+                          <span className="text-xs font-semibold">Klik om foto's of documenten toe te voegen</span>
+                        </button>
                       );
                     }
                     const photos = files.filter(f => f.type?.startsWith('image/'));
@@ -2042,7 +2731,10 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                             {photos.map((f, i) => (
                               <div key={i} className="relative group/photo rounded-xl overflow-hidden border border-outline-variant/10 aspect-square bg-gray-100">
                                 <img src={f.dataUrl} alt={f.name} className="w-full h-full object-cover cursor-pointer" onClick={() => openLightbox(photos.map((p: any) => p.dataUrl), photos.indexOf(f), f.name)} />
-                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-red-600 text-white rounded-md opacity-100 lg:opacity-0 lg:group-hover/photo:opacity-100 transition-all cursor-pointer"><Trash2 size={10} /></button>
+                                <div className="absolute top-1 right-1 flex gap-1 opacity-100 transition-all">
+                                  <button type="button" title="Foto vervangen" onClick={() => { setSelectedCategory('Zonne-panelen'); setGlobalPhotoModalOpen(true); }} className="p-1 bg-black/60 hover:bg-primary text-white rounded-md cursor-pointer"><Edit3 size={10} /></button>
+                                  <button type="button" title="Foto verwijderen" onClick={() => handleFileDelete(files.indexOf(f))} className="p-1 bg-black/60 hover:bg-red-600 text-white rounded-md cursor-pointer"><Trash2 size={10} /></button>
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -2058,7 +2750,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                                   <p className="text-xs font-bold text-on-surface truncate">{f.name}</p>
                                   <p className="text-[10px] text-on-surface-variant/50">{f.size}</p>
                                 </div>
-                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="opacity-100 lg:opacity-0 lg:group-hover/doc:opacity-100 p-1.5 hover:bg-red-100 text-red-500 rounded-lg transition-all"><Trash2 size={12} /></button>
+                                <button type="button" onClick={() => handleFileDelete(files.indexOf(f))} className="opacity-100 p-1.5 hover:bg-red-100 text-red-500 rounded-lg transition-all"><Trash2 size={12} /></button>
                               </div>
                             ))}
                           </div>
@@ -2084,6 +2776,196 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
         onNext={() => setLightboxIndex(i => (i + 1) % lightboxPhotos.length)}
         zIndexClassName="z-[99999]"
       />
+
+      {/* Global Photo Selector Modal */}
+      <GlobalPhotoSelectorModal
+        isOpen={globalPhotoModalOpen}
+        onClose={() => setGlobalPhotoModalOpen(false)}
+        data={data}
+        title={`Media Bibliotheek (${selectedCategory})`}
+        photoCategory={undefined}
+        initialPhotoUrls={getCategoryFiles(selectedCategory).filter(f => f.type?.startsWith('image/')).map(f => f.dataUrl)}
+        onSelect={(photoUrls) => {
+          if (!selectedCategory) return;
+          const currentFilesKey = getSanitizedFileKey(selectedCategory);
+          const newLocalFiles = photoUrls.map((url, idx) => ({
+            name: `Foto ${idx + 1}`,
+            type: 'image/jpeg',
+            dataUrl: url,
+            isDb: false
+          }));
+
+          let updatedPhotos = [...(data.photos || [])];
+          for (const url of photoUrls) {
+            const existingIdx = updatedPhotos.findIndex(p => getPhotoDisplayUrl(p.file_url || p.url) === url || p.file_url === url || p.url === url);
+            if (existingIdx !== -1) {
+              updatedPhotos[existingIdx] = {
+                ...updatedPhotos[existingIdx],
+                scope: 'installation',
+                category: selectedCategory,
+                room_id: activeInstallatieId || '1'
+              };
+            } else {
+              updatedPhotos.push({
+                id: `ph_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+                file_url: url,
+                file_name: `${selectedCategory} foto`,
+                scope: 'installation',
+                category: selectedCategory,
+                room_id: activeInstallatieId || '1'
+              });
+            }
+          }
+
+          const photoUrlFieldMap: Record<string, string> = {
+            'Ventilatie': activeInstallatieId ? `installations.${activeInstallatieId}.ventPhotoUrl` : 'installations.ventPhotoUrl',
+            'Verwarming': activeInstallatieId ? `installations.${activeInstallatieId}.verwarmPhotoUrl` : 'installations.verwarmPhotoUrl',
+            'Tapwater': activeInstallatieId ? `installations.${activeInstallatieId}.tapPhotoUrl` : 'installations.tapPhotoUrl',
+            'Koeling': activeInstallatieId ? `installations.${activeInstallatieId}.koelPhotoUrl` : 'installations.koelPhotoUrl',
+            'Zonne-panelen': activeInstallatieId ? `installations.${activeInstallatieId}.zonPhotoUrl` : 'installations.zonPhotoUrl'
+          };
+          const photoUrlField = photoUrlFieldMap[selectedCategory];
+          const selectedPhotoUrl = photoUrls[0] || '';
+          const selectedPhotoRecord = data.photos?.find((photo: any) =>
+            getPhotoDisplayUrl(photo.file_url || photo.url) === selectedPhotoUrl ||
+            photo.file_url === selectedPhotoUrl ||
+            photo.url === selectedPhotoUrl
+          );
+          const newPhotoUrl = selectedPhotoRecord?.file_url || selectedPhotoUrl;
+
+          const updates: Record<string, any> = {
+            [activeInstallatieId ? `installations.${activeInstallatieId}.${currentFilesKey}` : `installations.${currentFilesKey}`]: newLocalFiles as any,
+            'photos': updatedPhotos as any
+          };
+          if (photoUrlField) {
+            updates[photoUrlField] = newPhotoUrl;
+          }
+
+          // Write to local storage list immediately so it matches
+          try {
+            const clientIdKey = data.id || 'default';
+            const savedList = localStorage.getItem(`mepa_installations_list_${clientIdKey}`);
+            const currentInsts = savedList ? JSON.parse(savedList) : [];
+            const activeId = activeInstallatieId || '1';
+            const detailKey = photoUrlField.replace(/^installations\.(?:[^\.]+\.)?/, '');
+            const updatedList = Array.isArray(currentInsts)
+              ? currentInsts.map((item: any) => String(item.id) === String(activeId)
+                ? {
+                    ...item,
+                    details: {
+                      ...(item.details || {}),
+                      [detailKey]: newPhotoUrl
+                    }
+                  }
+                : item)
+              : [];
+
+            if (!updatedList.some((item: any) => String(item.id) === String(activeId))) {
+              updatedList.push({ id: activeId, details: { [detailKey]: newPhotoUrl } });
+            }
+            localStorage.setItem(`mepa_installations_list_${clientIdKey}`, JSON.stringify(updatedList));
+          } catch (e) {
+            console.error(e);
+          }
+
+          onChange(updates);
+
+          // Asynchronous API syncing in background
+          void (async () => {
+            const currentCategoryFiles = getCategoryFiles(selectedCategory);
+            const currentImageFiles = currentCategoryFiles.filter(f => f.type?.startsWith('image/'));
+            const newlySelectedUrls = photoUrls.filter(url => !currentImageFiles.some(f => f.dataUrl === url));
+            const unselected = currentImageFiles.filter(f => !photoUrls.includes(f.dataUrl));
+
+            // Link newly selected
+            for (const url of newlySelectedUrls) {
+              const photoObj = data.photos?.find(p => getPhotoDisplayUrl(p.file_url || p.url) === url || p.file_url === url);
+              if (photoObj && photoObj.id && !photoObj.id.startsWith('ph_')) {
+                try {
+                  await apiRequest(`/api/photos/${photoObj.id}/link`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ scope: 'installation', category: selectedCategory, room_id: activeInstallatieId || '1' })
+                  });
+                } catch (err) {
+                  console.error('Failed to link photo via API:', err);
+                }
+              }
+            }
+
+            // Unlink unselected
+            for (const f of unselected) {
+              if (f.id && !f.id.startsWith('ph_')) {
+                try {
+                  await apiRequest(`/api/photos/${f.id}/link`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ scope: '', category: '', room_id: '' })
+                  });
+                } catch (err) {
+                  console.error('Failed to unlink photo via API:', err);
+                }
+              }
+            }
+          })();
+        }}
+        onUpload={handleGlobalUploadAction}
+      />
+      <input type="file" ref={globalFileInputRef} multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className="hidden" onChange={handleFileUpload} />
+      
+      {deleteConfirmId && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/55 backdrop-blur-sm animate-in fade-in duration-300">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full mx-4 shadow-xl border border-outline-variant/10 animate-in zoom-in-95 duration-200">
+            <h3 className="text-lg font-black text-on-background uppercase tracking-wider mb-2">
+              {t('installations.confirmDeleteTitle') || 'Delete Installation'}
+            </h3>
+            <p className="text-sm text-on-surface-variant/80 font-medium mb-6 leading-relaxed">
+              Are you sure you want to delete this installation? This will permanently remove it from the audit dossier. This action cannot be undone.
+            </p>
+            <div className="flex gap-3 justify-end">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmId(null)}
+                className="px-4 py-2 text-xs font-bold text-on-surface-variant/85 hover:bg-black/5 rounded-xl transition-all uppercase tracking-wider cursor-pointer"
+              >
+                {t('general.actions.cancel') || 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => executeDelete(deleteConfirmId)}
+                className="px-5 py-2.5 text-xs font-black bg-red-500 hover:bg-red-600 text-white rounded-xl shadow-sm hover:shadow transition-all uppercase tracking-wider active:scale-[0.98] cursor-pointer"
+              >
+                {t('general.actions.delete') || 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isDeleting && (
+        <div className="fixed inset-0 z-[10000] flex flex-col items-center justify-center bg-black/65 backdrop-blur-sm animate-in fade-in duration-300">
+          <div className="flex flex-col items-center gap-4 bg-white/10 p-8 rounded-3xl border border-white/10 shadow-lg">
+            <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
+            <p className="text-xs font-black text-white uppercase tracking-wider animate-pulse">
+              Deleting Installation...
+            </p>
+          </div>
+        </div>
+      )}
+
+      {showDeleteSuccess && (
+        <div className="fixed bottom-6 right-6 z-[9999] bg-green-500 text-white rounded-2xl px-5 py-4 shadow-lg flex items-center gap-3 animate-in slide-in-from-bottom-5 fade-in duration-300">
+          <div className="bg-white/20 p-1.5 rounded-lg">
+            <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
+            </svg>
+          </div>
+          <div>
+            <h4 className="text-xs font-black uppercase tracking-wider">Success</h4>
+            <p className="text-xs font-semibold text-white/90">Installation deleted successfully!</p>
+          </div>
+        </div>
+      )}
     </>
   );
 };

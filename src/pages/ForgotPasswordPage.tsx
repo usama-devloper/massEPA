@@ -11,18 +11,35 @@ interface ForgotPasswordPageProps {
   onLogoClick?: () => void;
 }
 
+import { apiRequest } from '../services/api';
+
 export const ForgotPasswordPage = ({ onBackToLogin, onLogoClick }: ForgotPasswordPageProps) => {
   const [email, setEmail] = useState('');
   const [resetSent, setResetSent] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   const { toast, setToast, showToast } = useToast();
 
-  const handleSendReset = () => {
+  const handleSendReset = async () => {
     if (!email) {
       showToast('Please enter your email address', 'error');
       return;
     }
-    setResetSent(true);
-    showToast('Reset link sent to your email!', 'success');
+    setIsLoading(true);
+    try {
+      await apiRequest('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      setResetSent(true);
+      showToast('Reset link sent to your email!', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'Failed to send reset link', 'error');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -62,10 +79,10 @@ export const ForgotPasswordPage = ({ onBackToLogin, onLogoClick }: ForgotPasswor
               </div>
               <button 
                 onClick={handleSendReset}
-                disabled={!email}
+                disabled={!email || isLoading}
                 className="w-full bg-primary text-white py-3 rounded-xl font-black uppercase tracking-wider disabled:opacity-50"
               >
-                Send Reset Link
+                {isLoading ? 'Sending...' : 'Send Reset Link'}
               </button>
             </>
           ) : (

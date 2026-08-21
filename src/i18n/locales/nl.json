@@ -958,6 +958,7 @@
     "copySuffix": "(kopie)",
     "newElementPlaceholder": "Nieuwe {type}",
     "noPhoto": "Geen foto",
+    "uploadPhoto": "Voeg foto toe",
     "photoPreview": "Foto Preview",
     "linkPhoto": "Koppel foto",
     "selectImageToLink": "Selecteer een afbeelding om te koppelen",
@@ -983,6 +984,8 @@
     "actions": "Acties",
     "copy": "Kopieer",
     "delete": "Verwijderen",
+    "confirmDeleteTitle": "Installatie verwijderen",
+    "confirmDeleteMessage": "Weet u zeker dat u deze installatie wilt verwijderen? Dit kan niet ongedaan worden gemaakt.",
     "edit": "Bewerken",
     "parts": "Onderdelen",
     "addAnother": "Toevoegen",
@@ -1239,10 +1242,10 @@
     "copyAddress": "Kopieer adres van woning"
   },
   "inspector": {
-    "title": "Gegevens adviseur",
-    "adviseur": "Adviseur",
-    "certificaathouder": "Certificaathouder",
-    "gebruiker": "Gebruikersaccount",
+    "title": "Gegevens inspecteur",
+    "adviseur": "Inspector",
+    "certificaathouder": "Certificate Number",
+    "gebruiker": "Certificate Holder",
     "opnamedatum": "Opnamedatum",
     "invoerdatum": "Invoerdatum"
   },

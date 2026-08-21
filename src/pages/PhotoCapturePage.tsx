@@ -17,6 +17,8 @@ import { PageBackLink } from '../components/common/PageBackLink';
 import { PhotoViewerModal } from '../components/common/PhotoViewerModal';
 import { Step, UserRole } from '../types';
 import { useLanguage } from '../context/LanguageContext';
+import { uploadPhotoToAPI, deletePhotoFromAPI, getPhotoDisplayUrl } from '../utils/photoApiSync';
+import { apiRequest } from '../services/api';
 import {
   emptyExteriorPhotos,
   loadPhotoCaptureFromStorage,
@@ -197,6 +199,7 @@ export function PhotoCapturePage({
   const [mediaGuideOpen, setMediaGuideOpen] = useState(false);
   const [mediaGuideStep, setMediaGuideStep] = useState<MediaInstructionStep>('instructions');
   const [pendingGuidePhotos, setPendingGuidePhotos] = useState<string[]>([]);
+  const [pendingGuideOriginalFiles, setPendingGuideOriginalFiles] = useState<File[]>([]);
   const [captureTargetSection, setCaptureTargetSection] = useState<string | null>(null);
   const [captureTargetRoomId, setCaptureTargetRoomId] = useState<string | null>(null);
   const [captureTargetCategory, setCaptureTargetCategory] = useState<string | null>(null);
@@ -259,14 +262,66 @@ export function PhotoCapturePage({
 
   useEffect(() => {
     let cancelled = false;
-    loadPhotoCaptureFromStorage().then((data) => {
+
+    const loadData = async () => {
+      // 1. First load other metadata from local storage
+      const data = await loadPhotoCaptureFromStorage();
       if (cancelled) return;
-      setExteriorPhotos(data.exterior);
-      setInteriorPhotos(data.interior);
       setInteriorDetails(data.interiorDetails ?? {});
       setExtraInteriorCategories(data.extraInteriorCategories ?? {});
+
+      // 2. Load photos from API
+      try {
+        const audits = await apiRequest('/api/audits', { method: 'GET' });
+        if (cancelled) return;
+        if (Array.isArray(audits) && audits.length > 0) {
+          const activeAudit = audits[0];
+          const photos = await apiRequest(`/api/audits/${activeAudit.id}/photos`, { method: 'GET' });
+          if (cancelled) return;
+          if (Array.isArray(photos)) {
+            const ext: ExteriorPhotos = { voor: [], achter: [], links: [], rechts: [] };
+            const int: InteriorPhotos = {};
+
+            photos.forEach((photo: any) => {
+              const categoryLower = (photo.category || '').toLowerCase();
+              const isFacadeCategory = ['voor', 'achter', 'links', 'rechts'].includes(categoryLower);
+
+              if (photo.scope === 'exterior' || photo.scope === 'external' || isFacadeCategory) {
+                const key = categoryLower as keyof ExteriorPhotos;
+                if (ext[key]) {
+                  ext[key].push(photo.file_url);
+                }
+              } else if (photo.room_id) {
+                const roomId = photo.room_id;
+                const cat = photo.category;
+                if (!int[roomId]) {
+                  int[roomId] = {};
+                }
+                if (!int[roomId][cat]) {
+                  int[roomId][cat] = [];
+                }
+                int[roomId][cat].push(photo.file_url);
+              }
+            });
+
+            setExteriorPhotos(ext);
+            setInteriorPhotos(int);
+            photosPersistReadyRef.current = true;
+            return;
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load photos from API on mount:', err);
+      }
+
+      // Fallback to local storage if API failed or empty
+      setExteriorPhotos(data.exterior);
+      setInteriorPhotos(data.interior);
       photosPersistReadyRef.current = true;
-    });
+    };
+
+    void loadData();
+
     return () => {
       cancelled = true;
     };
@@ -608,6 +663,7 @@ export function PhotoCapturePage({
   const discardPendingGuidePhotos = () => {
     pendingGuidePhotos.forEach((url) => revokeFileUrlIfBlob(url));
     setPendingGuidePhotos([]);
+    setPendingGuideOriginalFiles([]);
   };
 
   const closeMediaGuide = () => {
@@ -645,10 +701,12 @@ export function PhotoCapturePage({
     }
 
     try {
-      const newPhotos = await filesToPersistedUrls(Array.from(files));
+      const fileList = Array.from(files);
+      const newPhotos = await filesToPersistedUrls(fileList);
 
       if (mediaGuideOpen) {
         setPendingGuidePhotos((prev) => [...prev, ...newPhotos]);
+        setPendingGuideOriginalFiles((prev) => [...prev, ...fileList]);
         setMediaGuideStep('review');
       }
     } catch {
@@ -661,52 +719,81 @@ export function PhotoCapturePage({
     const photoToRemove = pendingGuidePhotos[index];
     revokeFileUrlIfBlob(photoToRemove);
     setPendingGuidePhotos((prev) => prev.filter((_, i) => i !== index));
+    setPendingGuideOriginalFiles((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const handleMediaGuideDone = () => {
+  const handleMediaGuideDone = async () => {
     const count = pendingGuidePhotos.length;
     if (count === 0) return;
 
     savedExpandedSections.current = [...expandedSections];
 
-    if (captureTargetSection) {
-      setExteriorPhotos((prev) => ({
-        ...prev,
-        [captureTargetSection]: [
-          ...(prev[captureTargetSection as keyof ExteriorPhotos] || []),
-          ...pendingGuidePhotos,
-        ],
-      }));
-    }
+    try {
+      showToast(t('common.loading') || 'Uploading...', 'info');
+      const uploadedUrls = await Promise.all(
+        pendingGuideOriginalFiles.map(async (file) => {
+          let scope = 'exterior';
+          let category = '';
+          let roomId = null;
+          let floorKey = null;
 
-    if (captureTargetRoomId && captureTargetCategory) {
-      setInteriorPhotos((prev) => ({
-        ...prev,
-        [captureTargetRoomId]: {
-          ...(prev[captureTargetRoomId] || {}),
-          [captureTargetCategory]: [
-            ...((prev[captureTargetRoomId] || {})[captureTargetCategory] || []),
-            ...pendingGuidePhotos,
+          if (captureTargetSection) {
+            scope = 'exterior';
+            category = captureTargetSection;
+          } else if (captureTargetRoomId && captureTargetCategory) {
+            scope = 'interior';
+            category = captureTargetCategory;
+            roomId = captureTargetRoomId;
+            floorKey = captureTargetRoomId.split('_')[0];
+          }
+
+          return await uploadPhotoToAPI(file, scope, category, roomId, floorKey);
+        })
+      );
+
+      if (captureTargetSection) {
+        setExteriorPhotos((prev) => ({
+          ...prev,
+          [captureTargetSection]: [
+            ...(prev[captureTargetSection as keyof ExteriorPhotos] || []),
+            ...uploadedUrls,
           ],
-        },
-      }));
-    }
-
-    setPendingGuidePhotos([]);
-    setMediaGuideStep('instructions');
-    setMediaGuideOpen(false);
-    setCaptureTargetSection(null);
-    setCaptureTargetRoomId(null);
-    setCaptureTargetCategory(null);
-
-    showToast(t('photos.guide.savedToast', { count }), 'success');
-
-    setTimeout(() => {
-      if (savedExpandedSections.current.length > 0) {
-        setExpandedSections(savedExpandedSections.current);
-        savedExpandedSections.current = [];
+        }));
       }
-    }, 100);
+
+      if (captureTargetRoomId && captureTargetCategory) {
+        setInteriorPhotos((prev) => ({
+          ...prev,
+          [captureTargetRoomId]: {
+            ...(prev[captureTargetRoomId] || {}),
+            [captureTargetCategory]: [
+              ...((prev[captureTargetRoomId] || {})[captureTargetCategory] || []),
+              ...uploadedUrls,
+            ],
+          },
+        }));
+      }
+
+      setPendingGuidePhotos([]);
+      setPendingGuideOriginalFiles([]);
+      setMediaGuideStep('instructions');
+      setMediaGuideOpen(false);
+      setCaptureTargetSection(null);
+      setCaptureTargetRoomId(null);
+      setCaptureTargetCategory(null);
+
+      showToast(t('photos.guide.savedToast', { count }), 'success');
+
+      setTimeout(() => {
+        if (savedExpandedSections.current.length > 0) {
+          setExpandedSections(savedExpandedSections.current);
+          savedExpandedSections.current = [];
+        }
+      }, 100);
+    } catch (err) {
+      console.error(err);
+      showToast(t('upload.toast.filesUploadFailed'), 'error');
+    }
   };
 
   // Legacy direct capture handlers (unused by UI; kept for hidden inputs)
@@ -722,14 +809,18 @@ export function PhotoCapturePage({
 
       if (sectionId) {
         try {
-          const newPhotos = await filesToPersistedUrls(Array.from(files));
+          const fileList = Array.from(files);
+          showToast(t('common.loading') || 'Uploading...', 'info');
+          const uploadedUrls = await Promise.all(
+            fileList.map((f) => uploadPhotoToAPI(f, 'exterior', sectionId as string, null, null))
+          );
           savedExpandedSections.current = [...expandedSections];
 
           setExteriorPhotos((prev) => ({
             ...prev,
-            [sectionId]: [...(prev[sectionId] || []), ...newPhotos],
+            [sectionId]: [...(prev[sectionId] || []), ...uploadedUrls],
           }));
-          showToast(t('upload.toast.filesUploaded', { count: newPhotos.length }), 'success');
+          showToast(t('upload.toast.filesUploaded', { count: uploadedUrls.length }), 'success');
 
           setTimeout(() => {
             if (savedExpandedSections.current.length > 0) {
@@ -737,7 +828,8 @@ export function PhotoCapturePage({
               savedExpandedSections.current = [];
             }
           }, 100);
-        } catch {
+        } catch (err) {
+          console.error(err);
           showToast(t('upload.toast.filesUploadFailed'), 'error');
         }
       }
@@ -750,7 +842,14 @@ export function PhotoCapturePage({
     const files = e.target.files;
     if (files && files.length > 0 && selectedInteriorRoomId && selectedCategory) {
       try {
-        const newPhotos = await filesToPersistedUrls(Array.from(files));
+        const fileList = Array.from(files);
+        const floorKey = selectedInteriorRoomId.split('_')[0];
+        showToast(t('common.loading') || 'Uploading...', 'info');
+        const uploadedUrls = await Promise.all(
+          fileList.map((f) =>
+            uploadPhotoToAPI(f, 'interior', selectedCategory, selectedInteriorRoomId, floorKey)
+          )
+        );
         savedExpandedSections.current = [...expandedSections];
 
         setInteriorPhotos((prev) => ({
@@ -759,11 +858,11 @@ export function PhotoCapturePage({
             ...(prev[selectedInteriorRoomId] || {}),
             [selectedCategory]: [
               ...((prev[selectedInteriorRoomId] || {})[selectedCategory] || []),
-              ...newPhotos,
+              ...uploadedUrls,
             ],
           },
         }));
-        showToast(t('upload.toast.filesUploaded', { count: newPhotos.length }), 'success');
+        showToast(t('upload.toast.filesUploaded', { count: uploadedUrls.length }), 'success');
 
         setTimeout(() => {
           if (savedExpandedSections.current.length > 0) {
@@ -771,7 +870,8 @@ export function PhotoCapturePage({
             savedExpandedSections.current = [];
           }
         }, 100);
-      } catch {
+      } catch (err) {
+        console.error(err);
         showToast(t('upload.toast.filesUploadFailed'), 'error');
       }
     }
@@ -783,6 +883,7 @@ export function PhotoCapturePage({
       exteriorPhotos[sectionId as keyof ExteriorPhotos]?.[photoIndex];
 
     revokeFileUrlIfBlob(photoToDelete);
+    void deletePhotoFromAPI(photoToDelete);
 
     setExteriorPhotos(prev => ({
       ...prev,
@@ -807,6 +908,7 @@ export function PhotoCapturePage({
       interiorPhotos[uniqueId]?.[category]?.[photoIndex];
 
     revokeFileUrlIfBlob(photoToDelete);
+    void deletePhotoFromAPI(photoToDelete);
 
     setInteriorPhotos(prev => ({
       ...prev,
@@ -1210,7 +1312,7 @@ export function PhotoCapturePage({
                                       className="block h-full w-full"
                                     >
                                       <img
-                                        src={photo}
+                                        src={getPhotoDisplayUrl(photo)}
                                         alt={`${getExteriorLabel(section.id)} ${idx + 1}`}
                                         className="h-full w-full object-cover"
                                         onError={(e) => {
@@ -1455,7 +1557,7 @@ export function PhotoCapturePage({
                                       className="block h-full w-full"
                                     >
                                       <img
-                                        src={photo}
+                                        src={getPhotoDisplayUrl(photo)}
                                         alt={`${categoryLabel} ${pIdx + 1}`}
                                         className="h-full w-full object-cover"
                                         onError={(e) => {
@@ -1582,7 +1684,7 @@ export function PhotoCapturePage({
       <PhotoViewerModal
         open={photoViewer.isOpen}
         onClose={photoViewer.close}
-        slides={slidesFromUrls(viewerPhotoUrls)}
+        slides={slidesFromUrls(viewerPhotoUrls.map(getPhotoDisplayUrl))}
         index={photoViewer.index}
         onPrev={() => photoViewer.prev(viewerPhotoUrls.length)}
         onNext={() => photoViewer.next(viewerPhotoUrls.length)}

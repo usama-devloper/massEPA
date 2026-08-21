@@ -12,8 +12,9 @@ import { Step, UserRole } from '../types';
 import { useToast } from '../hooks/useToast';
 import { useLanguage } from '../context/LanguageContext';
 import { HOUSE_DESIGN_PAGE_STORAGE_KEY } from '../storage/houseDesignPageData';
-import { loadPhotoCaptureFromStorage } from '../storage/photoCaptureData';
+import { loadPhotoCaptureFromStorage, type ExteriorPhotos, type InteriorPhotos } from '../storage/photoCaptureData';
 import { computePhotoCaptureProgress } from '../utils/photoCaptureProgress';
+import { apiRequest } from '../services/api';
 import { idbGet } from '../storage/idbKv';
 
 interface DashboardPageProps {
@@ -291,7 +292,56 @@ export function DashboardPage({
 
     applyProgress(patch);
 
-    void loadPhotoCaptureFromStorage().then((photoState) => {
+    const loadPhotoProgress = async () => {
+      let ext: ExteriorPhotos = { voor: [], achter: [], links: [], rechts: [] };
+      let int: InteriorPhotos = {};
+
+      try {
+        const audits = await apiRequest('/api/audits', { method: 'GET' });
+        if (cancelled) return;
+        if (Array.isArray(audits) && audits.length > 0) {
+          const activeAudit = audits[0];
+          const photos = await apiRequest(`/api/audits/${activeAudit.id}/photos`, { method: 'GET' });
+          if (cancelled) return;
+          if (Array.isArray(photos)) {
+            photos.forEach((photo: any) => {
+              const categoryLower = (photo.category || '').toLowerCase();
+              const isFacadeCategory = ['voor', 'achter', 'links', 'rechts'].includes(categoryLower);
+
+              if (photo.scope === 'exterior' || photo.scope === 'external' || isFacadeCategory) {
+                const key = categoryLower as keyof ExteriorPhotos;
+                if (ext[key]) {
+                  ext[key].push(photo.file_url);
+                }
+              } else if (photo.room_id) {
+                const roomId = photo.room_id;
+                const cat = photo.category;
+                if (!int[roomId]) {
+                  int[roomId] = {};
+                }
+                if (!int[roomId][cat]) {
+                  int[roomId][cat] = [];
+                }
+                int[roomId][cat].push(photo.file_url);
+              }
+            });
+
+            const stats = computePhotoCaptureProgress(ext, int);
+            applyProgress({
+              [Step.PHOTO_CAPTURE]: {
+                progress: stats.progress,
+                subtext: `${stats.completed}/${stats.total} items`,
+              },
+            });
+            return;
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load photo progress from API:', err);
+      }
+
+      // Fallback
+      const photoState = await loadPhotoCaptureFromStorage();
       if (cancelled) return;
       const stats = computePhotoCaptureProgress(photoState.exterior, photoState.interior);
       applyProgress({
@@ -300,7 +350,9 @@ export function DashboardPage({
           subtext: `${stats.completed}/${stats.total} items`,
         },
       });
-    });
+    };
+
+    void loadPhotoProgress();
 
     return () => {
       cancelled = true;

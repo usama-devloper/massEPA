@@ -9,7 +9,7 @@ import { suggestDevTestUsers } from '../data/devTestUsers';
 
 interface LoginPageProps {
   initialEmail?: string;
-  onLogin: (email?: string) => void;
+  onLogin: (email: string, password?: string) => void | Promise<void>;
   onRegisterClick: () => void;
   onForgotPasswordClick: () => void;
   onLogoClick?: () => void;
@@ -26,6 +26,7 @@ export function LoginPage({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [suggestOpen, setSuggestOpen] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   const { toast, setToast, showToast } = useToast();
 
   const emailSuggestions = useMemo(() => suggestDevTestUsers(email), [email]);
@@ -34,10 +35,16 @@ export function LoginPage({
     if (initialEmail) setEmail(initialEmail);
   }, [initialEmail]);
 
-  const handleLogin = () => {
+  const handleLogin = async () => {
     if (email && password) {
-      onLogin(email.trim());
-      showToast('Login successful!', 'success');
+      setIsLoading(true);
+      try {
+        await onLogin(email.trim(), password);
+      } catch (err: any) {
+        showToast(err.message || 'Login failed', 'error');
+      } finally {
+        setIsLoading(false);
+      }
     } else {
       showToast('Please enter email and password', 'error');
     }
@@ -133,10 +140,10 @@ export function LoginPage({
 
           <button 
             onClick={handleLogin}
-            disabled={!email || !password}
+            disabled={!email || !password || isLoading}
             className="w-full bg-primary text-white py-3 rounded-xl font-black uppercase tracking-wider disabled:opacity-50 transition-all hover:brightness-110"
           >
-            Sign In
+            {isLoading ? 'Signing In...' : 'Sign In'}
           </button>
         </div>
         </div>
