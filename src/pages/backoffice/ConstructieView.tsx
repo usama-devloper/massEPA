@@ -24,6 +24,8 @@ interface KozijnRow extends BaseKozijnRow {
   photoUrl?: string;
 }
 
+const stripMm = (val: string | undefined) => (val || '').replace(/\s*mm$/i, '').trim();
+
 const LocalSelect: React.FC<any> = (props) => {
   return <AppSelectWithOptions {...props} placeholder={undefined} />;
 };
@@ -160,7 +162,7 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
   const getCalculatedRcValue = (row: ConstructionRow) => {
     if (row.isolatie === 'Nee') return '0.24';
     if (row.isolatie === 'Onbekend') return '0.40';
-    const d = parseInt(row.dikte) || 0;
+    const d = parseInt(stripMm(row.dikte), 10) || 0;
     if (d === 0) return '2.50';
     const lambda = 0.035;
     const rInsulation = (d / 1000) / lambda;
@@ -340,7 +342,10 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
                 <tr
                   key={row.id || idx}
                   className="hover:bg-primary/5 cursor-pointer group transition-colors select-none text-xs"
-                  onClick={() => setEditingRow(row)}
+                  onClick={() => setEditingRow({
+                    ...row,
+                    dikte: row.dikte ? stripMm(row.dikte) : row.dikte,
+                  })}
                 >
                   <td className="px-4 py-3.5 bg-white group-hover:bg-primary/5 text-on-surface-variant/80">
                     {row.naam || '-'}
@@ -671,7 +676,7 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
                 <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('structural.thickness')}</label>
                 <AppInputField
                   type="number"
-                  value={editingRow.dikte || ''}
+                  value={stripMm(editingRow.dikte)}
                   onChange={(e) => setEditingRow({ ...editingRow, dikte: e.target.value })}
                   placeholder="Dikte in mm, bijv. 80"
                 />

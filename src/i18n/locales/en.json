@@ -580,7 +580,8 @@
       "tapwaterSystemBrandType": "Tapwater system - brand & type",
       "generalView": "General view",
       "roofWindows": "Roof windows",
-      "crawlSpace": "Crawl space"
+      "crawlSpace": "Crawl space",
+      "coolingSystem": "Cooling system"
     }
   },
   "photoInterior": {
@@ -927,7 +928,9 @@
     }
   },
   "structural": {
-    "title": "Construction Details",
+    "noPhotosUploaded": "No photos uploaded",
+    "addPhoto": "Add photo",
+    "title": "Structural details",
     "door": "Door",
     "window": "Window",
     "panel": "Panel",
@@ -1360,7 +1363,9 @@
     "startAudit": "Start audit",
     "loading": "Loading projects...",
     "untitled": "Unnamed",
-    "noAddress": "No address"
+    "noAddress": "No address",
+    "confirmAssign": "Are you sure you want to assign this audit to {name}?",
+    "confirmUnassign": "Are you sure you want to remove the assignment for this audit?"
   },
   "overstek": {
     "title": "Overhang & Obstruction Details",

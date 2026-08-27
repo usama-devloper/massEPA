@@ -668,7 +668,7 @@ export const InstallatiePage = ({
         if (Array.isArray(audits) && audits.length > 0) {
           const activeAudit = audits[0];
           const payload = {
-            verwarming: {
+            verwarming: [{
               heating_system_type: heatingSystemType,
               heating_location: heatingLocation,
               other_heating_location: otherHeatingLocation,
@@ -676,32 +676,32 @@ export const InstallatiePage = ({
               merk_type: heatingSystemType,
               afgiftesysteem: emissionSystemType,
               regeling: controlType
-            },
-            ventilatie: {
+            }],
+            ventilatie: [{
               ventilation_type: ventilationType,
               ventilation_co2: ventilationCo2 ? 'Ja' : 'Nee',
               ventilatie_sensor_locations: JSON.stringify(ventSensorsByFloor),
               other_ventilatie_text: otherVentilatieText,
               systeem: ventilationType === 'mechanical' ? 'Mechanische ventilatie' : 'Natuurlijke ventilatie',
               merk_type: ventilationOpwekker || otherVentilationOpwekker
-            },
-            tapwater: {
+            }],
+            tapwater: [{
               heating_same_as_water: heatingSameAsWater ? 'Ja' : 'Nee',
               tap_water_generator: tapWaterGenerator,
               tap_water_device: tapWaterDevice,
               tap_water_location: tapWaterLocation,
               tap_water_custom_location: tapWaterCustomLocation,
               systeem: 'Individueel'
-            },
-            koeling: {
+            }],
+            koeling: [{
               active_cooling: activeCooling ? 'Ja' : 'Nee',
               cooling_locations: JSON.stringify(coolRoomsByFloor),
               other_cooling_room: otherCoolingRoom,
               cooling_generator_type: coolingGeneratorType,
               cooling_emission_system: coolingEmissionSystem,
               systeem: activeCooling ? 'Individueel' : 'Nee'
-            },
-            zonnepanelen: {
+            }],
+            zonnepanelen: [{
               solar_panels: solarPanels ? 'Ja' : 'Nee',
               solar_panel_count: solarPanelCount,
               solar_tilt_angle: solarTiltAngle,
@@ -709,7 +709,7 @@ export const InstallatiePage = ({
               aantal: solarPanelCount,
               hellingshook: solarTiltAngle,
               bouwintegratie: solarIntegration
-            }
+            }]
           };
 
           await apiRequest(`/api/audits/${activeAudit.id}`, {

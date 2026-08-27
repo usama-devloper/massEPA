@@ -218,6 +218,7 @@ export function translatePhotoCategory(
     'Tapwater system - brand & type': 'photos.categories.tapwaterSystemBrandType',
     'General View': 'photos.categories.generalView',
     'Crawl space': 'photos.categories.crawlSpace',
+    'Cooling system': 'photos.categories.coolingSystem',
   };
 
   const key = categoryKeys[base];

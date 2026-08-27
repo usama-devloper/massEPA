@@ -199,6 +199,7 @@ export function PhotoCapturePage({
   const [mediaGuideOpen, setMediaGuideOpen] = useState(false);
   const [mediaGuideStep, setMediaGuideStep] = useState<MediaInstructionStep>('instructions');
   const [pendingGuidePhotos, setPendingGuidePhotos] = useState<string[]>([]);
+  const [initialSessionPhotos, setInitialSessionPhotos] = useState<string[]>([]);
   const [pendingGuideOriginalFiles, setPendingGuideOriginalFiles] = useState<File[]>([]);
   const [captureTargetSection, setCaptureTargetSection] = useState<string | null>(null);
   const [captureTargetRoomId, setCaptureTargetRoomId] = useState<string | null>(null);
@@ -684,7 +685,22 @@ export function PhotoCapturePage({
     setCaptureTargetSection(options.sectionId || null);
     setCaptureTargetRoomId(options.roomId || null);
     setCaptureTargetCategory(options.category || null);
-    setMediaGuideStep('instructions');
+    
+    let existingPhotos: string[] = [];
+    if (options.sectionId) {
+      existingPhotos = getExteriorPhotos(options.sectionId) || [];
+    } else if (options.roomId && options.category) {
+      existingPhotos = interiorPhotos[options.roomId]?.[options.category] || [];
+    }
+
+    setInitialSessionPhotos(existingPhotos);
+    setPendingGuidePhotos([...existingPhotos]);
+
+    if (existingPhotos.length > 0) {
+      setMediaGuideStep('review');
+    } else {
+      setMediaGuideStep('instructions');
+    }
     setMediaGuideOpen(true);
   };
 
@@ -1492,12 +1508,27 @@ export function PhotoCapturePage({
                       const isCatComplete = isCatPhotosComplete && isCatQuestionsComplete;
                       
                       const isExtraInstance = getPhotoCaptureCategoryNumber(category) > 1;
-                      const categoryLabel = translatePhotoCategory(category, t, {
+                      let categoryLabel = translatePhotoCategory(category, t, {
                         siblingCount: countPhotoCaptureCategoryInstances(
                           categories,
                           getPhotoCaptureCategoryBase(category),
                         ),
                       });
+
+                      if (isPhotoCaptureDoorCategory(category)) {
+                        const doorVal = getCategoryDetail(selectedInteriorRoomId, category).doorIsolated;
+                        if (doorVal === true) categoryLabel += ` _ ${t('common.yes') || 'yes'}`;
+                        else if (doorVal === false) categoryLabel += ` _ ${t('common.no') || 'no'}`;
+                      } else if (isPhotoCaptureWindowCategory(category)) {
+                        const glass = getCategoryDetail(selectedInteriorRoomId, category).glassType;
+                        const frame = getCategoryDetail(selectedInteriorRoomId, category).frameType;
+                        if (glass || frame) {
+                          const parts = [];
+                          if (glass) parts.push(translateKozijnGlassType(glass, t));
+                          if (frame) parts.push(translateKozijnFrameType(frame, t));
+                          categoryLabel += ` _ ${parts.join('_')}`;
+                        }
+                      }
 
                       return (
                         <div key={category} className="space-y-2">

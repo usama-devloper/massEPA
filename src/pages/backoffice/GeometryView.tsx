@@ -75,6 +75,8 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
   // Fetch inspectors on mount
   useEffect(() => {
     const fetchInspectors = async () => {
+      const currentRole = localStorage.getItem('auth_role') || '';
+      if (currentRole.toUpperCase().includes('INSPECT')) return;
       try {
         const users = await apiRequest('/api/users');
         if (Array.isArray(users)) {
@@ -1464,7 +1466,10 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                               <input
                                 className="w-full bg-transparent border-none focus:ring-0 text-right p-0 font-bold"
                                 value={kz.area || ''}
-                                readOnly
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  onChange('kozijnenLibrary', kozijnenLibrary.map(item => item.id === kz.id ? { ...item, area: val } : item));
+                                }}
                               />
                             </td>
                             <td className="px-4 py-3">
@@ -1738,9 +1743,13 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                   <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider text-nowrap overflow-hidden text-ellipsis" title={t('kozijn.areaAutoCalculated') || 'Oppervlakte (m²) — auto berekend'}>{t('kozijn.areaAutoCalculated') || 'Oppervlakte (m²) — auto berekend'}</label>
                   <input
                     type="text"
-                    className="input-field bg-gray-50 border border-outline-variant/10 text-on-background font-black font-mono text-center cursor-not-allowed"
+                    className="input-field border border-outline-variant/15 text-on-background font-black font-mono text-center bg-white"
                     value={editingRow.oppervlakte || ''}
-                    readOnly
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const nextRows = bouwkundigRows.map((r, i) => i === editingGevelRowIdx ? { ...r, oppervlakte: val } : r);
+                      onChange('bouwkundigRows', nextRows);
+                    }}
                     placeholder="0.00"
                   />
                 </div>
@@ -2054,9 +2063,13 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                   <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider text-nowrap overflow-hidden text-ellipsis" title={t('kozijn.areaAutoCalculated') || 'Oppervlakte (m²) — auto berekend'}>{t('kozijn.areaAutoCalculated') || 'Oppervlakte (m²) — auto berekend'}</label>
                   <input
                     type="text"
-                    className="input-field bg-gray-50 border border-outline-variant/10 text-on-background font-black font-mono text-center cursor-not-allowed"
+                    className="input-field border border-outline-variant/15 text-on-background font-black font-mono text-center bg-white"
                     value={editingRow.oppervlakte || ''}
-                    readOnly
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const nextRows = bouwkundigRows.map((r, i) => i === editingVloerRowIdx ? { ...r, oppervlakte: val } : r);
+                      onChange('bouwkundigRows', nextRows);
+                    }}
                     placeholder="0.00"
                   />
                 </div>
@@ -2370,9 +2383,13 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                   <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider text-nowrap overflow-hidden text-ellipsis" title={t('kozijn.areaAutoCalculated') || 'Oppervlakte (m²) — auto berekend'}>{t('kozijn.areaAutoCalculated') || 'Oppervlakte (m²) — auto berekend'}</label>
                   <input
                     type="text"
-                    className="input-field bg-gray-50 border border-outline-variant/10 text-on-background font-black font-mono text-center cursor-not-allowed"
+                    className="input-field border border-outline-variant/15 text-on-background font-black font-mono text-center bg-white"
                     value={editingRow.oppervlakte || ''}
-                    readOnly
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const nextRows = bouwkundigRows.map((r, i) => i === editingDakRowIdx ? { ...r, oppervlakte: val } : r);
+                      onChange('bouwkundigRows', nextRows);
+                    }}
                     placeholder="0.00"
                   />
                 </div>

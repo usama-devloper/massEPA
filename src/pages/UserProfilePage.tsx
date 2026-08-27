@@ -1,7 +1,7 @@
 // src/pages/UserProfilePage.tsx
 import { useState, useRef, useEffect } from 'react';
 import { AnimatePresence } from 'motion/react';
-import { User, Mail, Phone, MapPin, Edit2, Check, X, LogOut, Send, Camera, Upload, Trash2 } from 'lucide-react';
+import { User, Mail, Phone, MapPin, Edit2, Check, X, LogOut, Send, Camera, Upload, Trash2, AlertTriangle } from 'lucide-react';
 import { TopBar } from '../components/common/TopBar';
 import { PageBackLink } from '../components/common/PageBackLink';
 import { Toast } from '../components/common/Toast';
@@ -23,6 +23,7 @@ interface UserProfilePageProps {
     postcode?: string;
     woonplaats?: string;
     profilePhoto?: string;
+    profileChangeRequest?: string;
   };
   onUpdateUser: (data: any) => Promise<void>;
   onContinue: () => void;
@@ -208,6 +209,12 @@ export function UserProfilePage({
         <div className="app-shell-content">
           <PageBackLink label={t('profile.backToDashboard')} onClick={onContinue} />
 
+          {userData.profileChangeRequest && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 mb-6 text-center text-xs text-amber-800 font-bold flex items-center justify-center gap-2">
+              <AlertTriangle className="text-amber-600" size={16} />
+              <span>Uw profielwijzigingsverzoek is in behandeling bij het backoffice.</span>
+            </div>
+          )}
           <div className="text-center mb-8">
             <h1 className="font-display text-2xl sm:text-3xl font-black text-on-surface tracking-tighter">
               {t('profile.title')}
@@ -223,17 +230,19 @@ export function UserProfilePage({
                 <div className="w-full h-full bg-primary rounded-full flex items-center justify-center overflow-hidden shadow-lg border-2 border-white">
                   {renderAvatar(editedData.profilePhoto, getInitials(editedData.fullName || 'User'))}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTempPhoto(editedData.profilePhoto);
-                    setIsPhotoModalOpen(true);
-                  }}
-                  className="absolute bottom-0 right-0 p-2 bg-primary text-white rounded-full shadow-md hover:bg-primary/90 active:scale-95 transition-all flex items-center justify-center cursor-pointer"
-                  title="Profielfoto wijzigen"
-                >
-                  <Camera size={14} />
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTempPhoto(editedData.profilePhoto);
+                      setIsPhotoModalOpen(true);
+                    }}
+                    className="absolute bottom-0 right-0 p-2 bg-primary text-white rounded-full shadow-md hover:bg-primary/90 active:scale-95 transition-all flex items-center justify-center cursor-pointer"
+                    title="Profielfoto wijzigen"
+                  >
+                    <Camera size={14} />
+                  </button>
+                )}
               </div>
               <p className="text-sm text-on-surface-variant">
                 {t('profile.memberSince', { year: new Date().getFullYear() })}
@@ -446,7 +455,7 @@ export function UserProfilePage({
                 </div>
               </div>
 
-              {readOnly && (
+              {readOnly && !userData.profileChangeRequest && (
                 <button
                   type="button"
                   onClick={handleRequestUpdate}

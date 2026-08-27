@@ -58,9 +58,11 @@ const isSameDetails = (obj1: any, obj2: any) => {
 interface InstallatieViewProps {
   data: InspectionData;
   onChange: (path: string | Record<string, any>, value?: any) => void;
+  isModal?: boolean;
+  onFieldEdit?: (key: string) => void;
 }
 
-const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => {
+const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isModal, onFieldEdit }) => {
   const { t, locale } = useLanguage();
   const [view, setView] = useState<'overview' | 'detail' | 'table'>('overview');
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
@@ -79,6 +81,9 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
   const globalFileInputRef = useRef<HTMLInputElement>(null);
   const isInitializedRef = useRef(false);
   const lastClientIdRef = useRef(data.clientId);
+  // Track which installation ID data.installations currently represents
+  // so we don't blindly apply it to whichever installation is active
+  const dataInstallationsOwnerIdRef = useRef<string>(localStorage.getItem('installatie_active_id_current') || localStorage.getItem('installatie_active_id') || '1');
 
   if (lastClientIdRef.current !== data.clientId) {
     isInitializedRef.current = false;
@@ -764,6 +769,8 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
     if (installations.length > 0 && currentActiveId) {
       const activeInst = installations.find(i => String(i.id) === String(currentActiveId));
       if (activeInst && activeInst.details && Object.keys(activeInst.details).length > 0) {
+        // Track which installation id owns data.installations
+        dataInstallationsOwnerIdRef.current = String(currentActiveId);
         // Only notify parent if details differ from currently received parent data to avoid loops
         try {
           const same = isSameDetails(activeInst.details, data.installations);
@@ -838,15 +845,18 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
 
   useEffect(() => {
     if (!data.installations) return;
-    const activeId = activeInstallatieId || '1';
+    // Determine which installation this data.installations belongs to.
+    // Always read the latest active ID from localStorage, because the user might have changed it in another tab (like Invoersheet)
+    const currentActiveId = localStorage.getItem('installatie_active_id_current') || localStorage.getItem('installatie_active_id') || '1';
+    const ownerId = currentActiveId;
 
     setInstallations(prev => {
-      const target = prev.find(i => String(i.id) === String(activeId));
+      const target = prev.find(i => String(i.id) === String(ownerId));
       if (target && isSameDetails(target.details, data.installations)) {
         return prev;
       }
       const next = prev.map(inst => {
-        if (String(inst.id) === String(activeId)) {
+        if (String(inst.id) === String(ownerId)) {
           return {
             ...inst,
             ventilatieName: data.installations?.ventMerkType || inst.ventilatieName,
@@ -862,7 +872,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
       safeSaveInstallations(next);
       return next;
     });
-  }, [data.installations, activeInstallatieId]);
+  }, [data.installations]);  // Removed activeInstallatieId - only sync when parent data actually changes
 
   const categories = [
     { id: 'Ventilatie', label: t('installations.ventilatie') },
@@ -954,6 +964,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
       return next;
     });
     // Make the new installation active and propagate its details to parent data
+    dataInstallationsOwnerIdRef.current = newId;
     setActiveInstallatieId(newId);
     setExpandedInstIds(prev => ({ ...prev, [newId]: true }));
     try {
@@ -1110,6 +1121,8 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
     });
 
     lastChildUpdateRef.current = Date.now();
+    // Track that data.installations will now represent this installation's data
+    dataInstallationsOwnerIdRef.current = String(id);
     safeSaveInstallations(updatedList);
     setInstallations(updatedList);
 
@@ -1173,6 +1186,14 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
         targetPath = `installations.${activeInstallatieId || '1'}.${parts[1]}`;
       }
     }
+    
+    if (onFieldEdit && typeof targetPath === 'string') {
+      const fieldKey = targetPath.startsWith('installations.') 
+        ? targetPath.replace('installations.', 'inst_').replace(/\./g, '_')
+        : targetPath;
+      onFieldEdit(fieldKey);
+    }
+
     handleFieldChange(targetPath, val);
   };
   const originalOnChange = onChange;
@@ -1292,6 +1313,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange }) => 
                       <button
                         type="button"
                         onClick={() => {
+                          dataInstallationsOwnerIdRef.current = String(inst.id);
                           setActiveInstallatieId(inst.id);
                           originalOnChange(`installations.${inst.id}`, inst.details || {});
                           setView('detail');

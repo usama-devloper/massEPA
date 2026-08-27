@@ -63,7 +63,9 @@ function mergeInsulationSpecs(
     merged[key] = {
       material: typeof spec.material === 'string' ? spec.material : '',
       customMaterial: typeof spec.customMaterial === 'string' ? spec.customMaterial : '',
-      thickness: typeof spec.thickness === 'string' ? spec.thickness : '',
+      thickness: typeof spec.thickness === 'string'
+        ? spec.thickness.replace(/\s*mm$/i, '').trim()
+        : '',
       yearBuilt: typeof spec.yearBuilt === 'string' ? spec.yearBuilt : '',
     };
   }

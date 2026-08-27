@@ -628,7 +628,10 @@ export function Algemeen({
                   </div>
                 </div>
 
-                {/* Plattegronden aanwezig - Yes/No inline */}
+                </>
+            )}
+
+{/* Plattegronden aanwezig - Yes/No inline */}
                 <div className="flex items-center justify-between py-3 border-t border-gray-100">
                   <span className="text-sm font-bold text-gray-700">{t('algemeen.labels.hasFloorPlans') || 'Plattegronden aanwezig'}</span>
                   <div className="flex gap-2">
@@ -656,8 +659,7 @@ export function Algemeen({
                     </button>
                   </div>
                 </div>
-              </>
-            )}
+              
 
             {/* Year of construction - Back Office only */}
             {isBackOffice && (

@@ -12,7 +12,7 @@ import { RegistrationPage } from './pages/RegistrationPage';
 import { OtpPage } from './pages/OtpPage';
 import { SetPasswordPage } from './pages/SetPasswordPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
-import { UserProfilePage } from './pages/UserProfilePage';  // ← ADD THIS IMPORT
+import { UserProfilePage } from './pages/UserProfilePage';
 import { HomePage } from './pages/HomePage';
 import { DashboardPage } from './pages/DashboardPage';
 import Algemeen from './pages/AlgemeenPage';
@@ -28,6 +28,7 @@ import { ClientsPage } from './pages/ClientsPage';
 import BackOfficePortal from './pages/backoffice/BackOfficePortal';
 import { apiRequest, getAuthToken, setAuthToken } from './services/api';
 import { syncLocalDataToServer } from './utils/photoApiSync';
+import { parseProfileAddress } from './utils/profileAddress';
 
 
 function App() {
@@ -101,6 +102,7 @@ function App() {
   const [renovationStatus, setRenovationStatus] = useState('Nee');
   const [renovationYear, setRenovationYear] = useState('');
   const [bouwjaar, setBouwjaar] = useState('');
+  const [streetviewUrl, setStreetviewUrl] = useState('');
   const [floorArea, setFloorArea] = useState('');
   const [vloerenType, setVloerenType] = useState('Licht');
   const [wandenType, setWandenType] = useState('Licht');
@@ -187,6 +189,17 @@ function App() {
                   snap.building.bouwjaar = bd.bouwjaar || '';
                   if (bd.adres) {
                     profileData.address = bd.adres;
+                  }
+                  
+                  if (profileData.address && (!profileData.houseNumber || profileData.houseNumber === '-')) {
+                    const parsedAddr = parseProfileAddress(profileData.address);
+                    if (parsedAddr.houseNumber) {
+                      profileData.straatnaam = parsedAddr.straatnaam;
+                      profileData.houseNumber = parsedAddr.houseNumber;
+                      profileData.toev = parsedAddr.toev;
+                      profileData.postcode = parsedAddr.postcode;
+                      profileData.woonplaats = parsedAddr.woonplaats;
+                    }
                   }
                   if (bd.gbo_ts) {
                     try {
@@ -442,6 +455,7 @@ function App() {
               number_of_floors: localAlgemeen.numberOfFloors ? parseInt(localAlgemeen.numberOfFloors) : undefined,
               plaats: localAlgemeen.city || undefined,
               basement: localAlgemeen.hasKelder ? 'Ja' : 'Nee',
+              streetview_url: streetviewUrl || undefined,
               crawling_space: localAlgemeen.hasKruipruimte ? 'Ja' : 'Nee',
               start_floor: startFloorVal,
               gbo_ts: JSON.stringify([gboT || floorArea])
@@ -491,6 +505,14 @@ function App() {
     const raw = formData.address?.trim();
     if (!raw || raw.length < 6) return;
 
+    // Check if the address has changed since the last load
+    const lastAddr = localStorage.getItem('last_loaded_address') || '';
+    if (lastAddr && lastAddr.toLowerCase().trim() !== raw.toLowerCase().trim()) {
+      console.log('Address changed from', lastAddr, 'to', raw, '- resetting local data');
+      void resetFilledUserData(lastAddr);
+    }
+    localStorage.setItem('last_loaded_address', raw);
+
     let cancelled = false;
     const seq = ++hydrateSeq.current;
     const t = window.setTimeout(async () => {
@@ -529,6 +551,7 @@ function App() {
         setRenovationStatus(bd.renovation_status || bd.renovationStatus || 'Nee');
         setRenovationYear(bd.renovation_year || bd.renovationYear || '');
         setBouwjaar(bd.bouwjaar || bd.bouwjaar || '');
+        setStreetviewUrl(bd.streetview_url || bd.streetviewUrl || '');
         
         const apiGbo = bd.gbo_ts ? (() => {
           try {
@@ -643,6 +666,7 @@ function App() {
       postcode: profile.postcode || '',
       woonplaats: profile.woonplaats || '',
       profilePhoto: profile.profile_picture || undefined,
+      profileChangeRequest: profile.profile_change_request || '',
     });
 
     setIsLoggedIn(true);
@@ -666,6 +690,7 @@ function App() {
         toev: newData.toev,
         postcode: newData.postcode,
         woonplaats: newData.woonplaats,
+        address: newData.address,
       }),
     });
 
@@ -681,6 +706,7 @@ function App() {
       postcode: updated.postcode || '',
       woonplaats: updated.woonplaats || '',
       profilePhoto: updated.profile_picture || undefined,
+      profileChangeRequest: updated.profile_change_request || '',
     };
     updateFormData(mergedData);
     setLoggedInUser(mergedData.fullName || 'User');
@@ -796,6 +822,8 @@ function App() {
     selectedRole,
     onLogoClick: handleLogoNavigation,
     profilePhoto: formData.profilePhoto,
+    streetviewUrl,
+    onSaveStreetviewUrl: setStreetviewUrl,
   };
 
   if (!idbReady) {

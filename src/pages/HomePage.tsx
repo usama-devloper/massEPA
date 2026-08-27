@@ -12,6 +12,7 @@ import {
   getAddressOnlyPropertyMap,
   resolvePropertyMapPresentation,
   type PropertyMapPresentation,
+  parseGoogleMapsUrl
 } from '../utils/propertyMap';
 
 interface HomePageProps {
@@ -38,6 +39,8 @@ export function HomePage({
   userName,
   selectedRole,
   profilePhoto,
+  streetviewUrl,
+  onSaveStreetviewUrl,
 }: HomePageProps) {
   const { t } = useLanguage();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -45,6 +48,15 @@ export function HomePage({
   const [mapLoading, setMapLoading] = useState(Boolean(formData.address?.trim()));
 
   useEffect(() => {
+    if (streetviewUrl) {
+      const parsed = parseGoogleMapsUrl(streetviewUrl);
+      if (parsed) {
+        setPropertyMap(parsed);
+        setMapLoading(false);
+        return;
+      }
+    }
+
     const address = formData.address?.trim();
     if (!address) {
       setPropertyMap(null);
@@ -68,7 +80,9 @@ export function HomePage({
     return () => {
       cancelled = true;
     };
-  }, [formData.address]);
+  }, [formData.address, streetviewUrl]);
+
+
 
   const displayName = formData.fullName?.trim() || userName;
   const { postalCode, street, city } = parseAddressBarParts(formData.address);

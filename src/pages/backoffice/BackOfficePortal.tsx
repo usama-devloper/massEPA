@@ -551,7 +551,7 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
                   fullName: apiData.bid_intern?.full_name || '',
                   phoneNumber: apiData.bid_intern?.phone_number || '',
                   email: apiData.bid_intern?.email || '',
-                  contactAddress: ''
+                  contactAddress: apiData.bid_intern?.company_address || ''
                 }
               },
               constructies: (apiData.constructies || []).map((c: any) => ({
@@ -627,6 +627,16 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
               const koel = apiKoeling[i] || {};
               const zon = apiZonnepanelen[i] || {};
 
+              const activeCats: string[] = [];
+              if (vent.id) activeCats.push('Ventilatie');
+              if (verw.id) activeCats.push('Verwarming');
+              if (tap.id) activeCats.push('Tapwater');
+              if (koel.id) activeCats.push('Koeling');
+              if (zon.id) activeCats.push('Zonne-panelen');
+              if (activeCats.length === 0) {
+                activeCats.push('Ventilatie', 'Verwarming', 'Tapwater', 'Koeling', 'Zonne-panelen');
+              }
+
               const instId = String(i + 1);
               loadedInstallationsList.push({
                 id: instId,
@@ -636,6 +646,7 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
                 dbKoelingId: koel.id,
                 dbZonnepanelenId: zon.id,
                 field_flags: verw.field_flags || vent.field_flags || tap.field_flags || koel.field_flags || zon.field_flags || '',
+                activeCategories: activeCats,
                 ventilatieName: vent.merk_type || '',
                 verwarmingName: verw.merk_type || '',
                 tapwaterName: tap.merk_type || '',
@@ -732,6 +743,7 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
                 localStorage.setItem(`mepa_installations_list_${apiData.id}`, JSON.stringify(loadedInstallationsList));
               } catch (e) { console.error(e); }
               initialDossier.installations = loadedInstallationsList[0].details || {};
+              initialDossier.allInstallations = loadedInstallationsList;
             }
 
             initialDossier.bouwkundigRows = (apiData.bouwkundig_rows || []).map((b: any) => ({
@@ -914,12 +926,13 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
             company_postcode: data.algemeen.inspector.postcode || undefined,
             company_city: data.algemeen.inspector.plaats || undefined,
             phone_number: data.algemeen.inspector.telefoon || undefined,
-            email: data.algemeen.inspector.email || undefined
+            email: (data.algemeen.inspector.email && data.algemeen.inspector.email.includes('@') && data.algemeen.inspector.email.split('@')[1].length > 0) ? data.algemeen.inspector.email : undefined
           },
           bid_intern: {
             full_name: data.algemeen.bidIntern.fullName || undefined,
             phone_number: data.algemeen.bidIntern.phoneNumber || undefined,
-            email: data.algemeen.bidIntern.email || undefined
+            email: (data.algemeen.bidIntern.email && data.algemeen.bidIntern.email.includes('@') && data.algemeen.bidIntern.email.split('@')[1].length > 0) ? data.algemeen.bidIntern.email : undefined,
+            company_address: data.algemeen.bidIntern.contactAddress || undefined
           },
           inspection_date: data.algemeen.inspector.opnamedatum ? new Date(data.algemeen.inspector.opnamedatum).toISOString() : undefined,
           constructies: (data.constructies || []).map((c: any) => ({
@@ -1009,16 +1022,20 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
           })),
           ...(() => {
             let instList: any[] = [];
-            try {
-              const clientIdKey = data.id || 'default';
-              const saved = localStorage.getItem(`mepa_installations_list_${clientIdKey}`);
-              if (saved) {
-                const parsed = JSON.parse(saved);
-                if (Array.isArray(parsed) && parsed.length > 0) {
-                  instList = parsed;
+            if (Array.isArray(data.allInstallations) && data.allInstallations.length > 0) {
+              instList = data.allInstallations;
+            } else {
+              try {
+                const clientIdKey = data.id || 'default';
+                const saved = localStorage.getItem(`mepa_installations_list_${clientIdKey}`);
+                if (saved) {
+                  const parsed = JSON.parse(saved);
+                  if (Array.isArray(parsed) && parsed.length > 0) {
+                    instList = parsed;
+                  }
                 }
-              }
-            } catch (e) {}
+              } catch (e) {}
+            }
 
             if (instList.length === 0 && data.installations) {
               instList = [{ details: data.installations }];
@@ -1082,10 +1099,16 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
               return linkedPhoto?.file_url || linkedPhoto?.url || null;
             };
 
-            const verwarming = instList.map((inst: any) => {
-              const d = inst.details || {};
+            const verwarming = instList
+              .filter((inst: any) => {
+                const activeCats = inst.activeCategories || ['Ventilatie', 'Verwarming', 'Tapwater', 'Koeling', 'Zonne-panelen'];
+                return activeCats.includes('Verwarming');
+              })
+              .map((inst: any) => {
+                const d = inst.details || {};
               return {
                 id: inst.dbVerwarmingId || undefined,
+                installation_id: String(inst.id),
                 systeem: d.verwarmSysteem || null,
                 merk_type: d.verwarmMerkType || null,
                 specs_bcrg: d.verwarmSpecsBcrg || null,
@@ -1106,10 +1129,16 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
               };
             });
 
-            const ventilatie = instList.map((inst: any) => {
-              const d = inst.details || {};
+            const ventilatie = instList
+              .filter((inst: any) => {
+                const activeCats = inst.activeCategories || ['Ventilatie', 'Verwarming', 'Tapwater', 'Koeling', 'Zonne-panelen'];
+                return activeCats.includes('Ventilatie');
+              })
+              .map((inst: any) => {
+                const d = inst.details || {};
               return {
                 id: inst.dbVentilatieId || undefined,
+                installation_id: String(inst.id),
                 systeem: d.ventSysteem || null,
                 merk_type: d.ventMerkType || null,
                 specs_bcrg: d.ventSpecsBcrg || null,
@@ -1133,10 +1162,16 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
               };
             });
 
-            const tapwater = instList.map((inst: any) => {
-              const d = inst.details || {};
+            const tapwater = instList
+              .filter((inst: any) => {
+                const activeCats = inst.activeCategories || ['Ventilatie', 'Verwarming', 'Tapwater', 'Koeling', 'Zonne-panelen'];
+                return activeCats.includes('Tapwater');
+              })
+              .map((inst: any) => {
+                const d = inst.details || {};
               return {
                 id: inst.dbTapwaterId || undefined,
+                installation_id: String(inst.id),
                 systeem: d.tapSysteem || null,
                 merk_type: d.tapMerkType || null,
                 specs_bcrg: d.tapSpecsBcrg || null,
@@ -1154,10 +1189,16 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
               };
             });
 
-            const koeling = instList.map((inst: any) => {
-              const d = inst.details || {};
+            const koeling = instList
+              .filter((inst: any) => {
+                const activeCats = inst.activeCategories || ['Ventilatie', 'Verwarming', 'Tapwater', 'Koeling', 'Zonne-panelen'];
+                return activeCats.includes('Koeling');
+              })
+              .map((inst: any) => {
+                const d = inst.details || {};
               return {
                 id: inst.dbKoelingId || undefined,
+                installation_id: String(inst.id),
                 systeem: d.koelSysteem || null,
                 merk_type: d.koelMerkType || null,
                 specs_bcrg: d.koelSpecsBcrg || null,
@@ -1177,10 +1218,16 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
               };
             });
 
-            const zonnepanelen = instList.map((inst: any) => {
-              const d = inst.details || {};
+            const zonnepanelen = instList
+              .filter((inst: any) => {
+                const activeCats = inst.activeCategories || ['Ventilatie', 'Verwarming', 'Tapwater', 'Koeling', 'Zonne-panelen'];
+                return activeCats.includes('Zonne-panelen') || activeCats.includes('Zonnepanelen');
+              })
+              .map((inst: any) => {
+                const d = inst.details || {};
               return {
                 id: inst.dbZonnepanelenId || undefined,
+                installation_id: String(inst.id),
                 systeem: d.zonSysteem || null,
                 merk_type: d.zonMerkType || null,
                 specs_bcrg: d.zonSpecsBcrg || null,
@@ -1276,6 +1323,14 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
 
   const handleDataChange = (pathOrUpdates: string | Record<string, string>, value?: string) => {
     console.log('[BACKOFFICE] handleDataChange received:', pathOrUpdates, value);
+    if (pathOrUpdates === 'allInstallations' && Array.isArray(value)) {
+      try {
+        const clientIdKey = data.id || 'default';
+        localStorage.setItem(`mepa_installations_list_${clientIdKey}`, JSON.stringify(value));
+      } catch (e) {
+        console.error('[BACKOFFICE] failed to save allInstallations to localStorage', e);
+      }
+    }
     const deletedInstallationId = typeof pathOrUpdates === 'string' && pathOrUpdates === 'installations.__delete__'
       ? String(value && typeof value === 'object' ? (value as any).id : (value || ''))
       : '';
@@ -1427,7 +1482,7 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
             if (typeof pathOrUpdates === 'string' && pathOrUpdates.startsWith('installations.')) {
               const rest = pathOrUpdates.replace(/^installations\./, '');
               const m = rest.match(/^([^\.]+)/);
-              if (m) {
+              if (m && /^\d+$/.test(m[1])) {
                 activeIdForApply = m[1];
               }
             }
@@ -1436,7 +1491,7 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
                 if (k.startsWith('installations.')) {
                   const r = k.replace(/^installations\./, '');
                   const m = r.match(/^([^\.]+)/);
-                  if (m) {
+                  if (m && /^\d+$/.test(m[1])) {
                     activeIdForApply = m[1];
                   }
                 }
@@ -1516,6 +1571,16 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
               }
             } catch (e) {}
 
+            const activeCats: string[] = [];
+            if (vent.id) activeCats.push('Ventilatie');
+            if (verw.id) activeCats.push('Verwarming');
+            if (tap.id) activeCats.push('Tapwater');
+            if (koel.id) activeCats.push('Koeling');
+            if (zon.id) activeCats.push('Zonne-panelen');
+            if (activeCats.length === 0) {
+              activeCats.push('Ventilatie', 'Verwarming', 'Tapwater', 'Koeling', 'Zonne-panelen');
+            }
+
             localInstList.push({
               id: instId,
               dbVerwarmingId: savedItem.dbVerwarmingId || verw.id,
@@ -1524,6 +1589,12 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
               dbKoelingId: savedItem.dbKoelingId || koel.id,
               dbZonnepanelenId: savedItem.dbZonnepanelenId || zon.id,
               field_flags: fieldFlagsVal,
+              activeCategories: savedItem.activeCategories || activeCats,
+              ventilatieName: savedItem.ventilatieName || vent.merk_type || '',
+              verwarmingName: savedItem.verwarmingName || verw.merk_type || '',
+              tapwaterName: savedItem.tapwaterName || tap.merk_type || '',
+              koelingName: savedItem.koelingName || koel.merk_type || '',
+              zonneName: savedItem.zonneName || zon.merk_type || '',
               details: {
                 ...extraDetails,
                 ventSysteem: savedItem.details?.ventSysteem || vent.systeem,
@@ -1704,6 +1775,7 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
               }
               return {
                 id: inst.dbVerwarmingId || inst.id,
+                installation_id: String(inst.id),
                 systeem: inst.details?.verwarmSysteem,
                 merk_type: inst.details?.verwarmMerkType,
                 specs_bcrg: inst.details?.verwarmSpecsBcrg,
@@ -1735,6 +1807,7 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
               }
               return {
                 id: inst.dbVentilatieId || inst.id,
+                installation_id: String(inst.id),
                 systeem: inst.details?.ventSysteem,
                 merk_type: inst.details?.ventMerkType,
                 specs_bcrg: inst.details?.ventSpecsBcrg,
@@ -1769,6 +1842,7 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
               }
               return {
                 id: inst.dbTapwaterId || inst.id,
+                installation_id: String(inst.id),
                 systeem: inst.details?.tapSysteem,
                 merk_type: inst.details?.tapMerkType,
                 specs_bcrg: inst.details?.tapSpecsBcrg,
@@ -1797,6 +1871,7 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
               }
               return {
                 id: inst.dbKoelingId || inst.id,
+                installation_id: String(inst.id),
                 systeem: inst.details?.koelSysteem,
                 merk_type: inst.details?.koelMerkType,
                 specs_bcrg: inst.details?.koelSpecsBcrg,
@@ -1827,6 +1902,7 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
               }
               return {
                 id: inst.dbZonnepanelenId || inst.id,
+                installation_id: String(inst.id),
                 systeem: inst.details?.zonSysteem,
                 merk_type: inst.details?.zonMerkType,
                 specs_bcrg: inst.details?.zonSpecsBcrg,
@@ -2066,7 +2142,7 @@ export const BackOfficePortal: React.FC<BackOfficePortalProps> = ({ onLogout, us
                         fullName: apiData.bid_intern?.full_name || '',
                         phoneNumber: apiData.bid_intern?.phone_number || '',
                         email: apiData.bid_intern?.email || '',
-                        contactAddress: ''
+                        contactAddress: apiData.bid_intern?.company_address || ''
                       }
                     },
                     constructies: (apiData.constructies || []).map((c: any) => ({

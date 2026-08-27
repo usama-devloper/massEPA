@@ -181,3 +181,38 @@ export function getAddressOnlyPropertyMap(address: string): PropertyMapPresentat
   if (!trimmed) return null;
   return buildAddressOnlyPresentation(trimmed);
 }
+
+export function parseGoogleMapsUrl(url: string): { embedUrl: string; externalUrl: string } | null {
+  if (!url) return null;
+  
+  // Check for coordinates format in URL: @lat,lng
+  const coordsMatch = url.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+  if (coordsMatch) {
+    const lat = coordsMatch[1];
+    const lng = coordsMatch[2];
+    
+    let heading = 0;
+    const headingMatch = url.match(/,(\d+(\.\d+)?)h/);
+    if (headingMatch) {
+      heading = parseFloat(headingMatch[1]);
+    } else {
+      const yMatch = url.match(/,(\d+(\.\d+)?)y/);
+      if (yMatch) heading = parseFloat(yMatch[1]);
+    }
+    
+    const embed = `https://maps.google.com/maps?q=&layer=c&cbll=${lat},${lng}&cbp=0,${Math.round(heading)},0,0,0&output=svembed`;
+    return {
+      embedUrl: embed,
+      externalUrl: url
+    };
+  }
+  
+  if (url.includes('maps.google.com') || url.includes('google.com/maps')) {
+    if (url.includes('output=svembed') || url.includes('embed')) {
+      return { embedUrl: url, externalUrl: url };
+    }
+    return { embedUrl: url.includes('output=') ? url : `${url}&output=svembed`, externalUrl: url };
+  }
+  
+  return null;
+}

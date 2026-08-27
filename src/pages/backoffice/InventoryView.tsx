@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Search, ChevronDown, Calendar, Building, MapPin } from 'lucide-react';
+import { Search, ChevronDown, Calendar, Building, MapPin, AlertTriangle } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useLanguage } from '../../context/LanguageContext';
 import { loadClientsRegistry, ClientRecord } from '../../storage/clientsRegistry';
@@ -13,6 +13,7 @@ interface AuditItem {
   owner: string;
   date: Date;
   rawRecord: ClientRecord;
+  inspectorName?: string;
 }
 
 interface InventoryViewProps {
@@ -25,6 +26,9 @@ interface InventoryViewProps {
 
 export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, userName, onViewChange }) => {
   const { t } = useLanguage();
+  const activeRole = localStorage.getItem('auth_role') || 'BACKOFFICE';
+  const isInspector = String(activeRole).toUpperCase().includes('INSPECT');
+
   const tr = (key: string, fallback: string) => {
     const val = t(key);
     return !val || val === key ? fallback : val;
@@ -33,10 +37,39 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
   const [selectedCity, setSelectedCity] = useState<string | null>(null);
   const [timeFilter, setTimeFilter] = useState<'all' | 'week' | 'month' | '3months'>('all');
   const [selectedInspectorFilter, setSelectedInspectorFilter] = useState<string | null>(null);
+  const [pendingRequests, setPendingRequests] = useState<any[]>([]);
+
+  const handleApproveRequest = async (req: any) => {
+    try {
+      await apiRequest(`/api/audits/${req.auditId}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          client: {
+            full_name: req.newData.fullName || req.newData.full_name,
+            phone: req.newData.phoneNumber || req.newData.phone_number || req.newData.phone,
+            email: req.newData.email,
+            address: req.newData.address,
+            straatnaam: req.newData.straatnaam,
+            house_number: req.newData.houseNumber || req.newData.house_number,
+            toev: req.newData.toev,
+            postcode: req.newData.postcode,
+            woonplaats: req.newData.woonplaats,
+            profile_change_request: null
+          }
+        })
+      });
+      window.location.reload();
+    } catch (e) {
+      alert('Failed to approve request: ' + e);
+    }
+  };
   const [audits, setAudits] = useState<AuditItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [assignedInspectors, setAssignedInspectors] = useState<Record<string, string>>({});
-  const [inspectors, setInspectors] = useState<string[]>([]);
+  const [inspectors, setInspectors] = useState<{id: string, name: string}[]>([]);
 
   // Dropdown states
   const [isCityDropdownOpen, setIsCityDropdownOpen] = useState(false);
@@ -52,6 +85,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
       localStorage.setItem('auth_role', 'BACKOFFICE');
     }
     const fetchInspectors = async () => {
+      const currentRole = localStorage.getItem('auth_role') || '';
+      if (currentRole.toUpperCase().includes('INSPECT')) return;
       try {
         const users = await apiRequest('/api/users');
         if (Array.isArray(users)) {
@@ -60,7 +95,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
               const role = (u.role || '').toUpperCase();
               return role.includes('INSPECT');
             })
-            .map((u: any) => u.full_name || u.email || '');
+            .map((u: any) => ({ id: u.id, name: u.full_name || u.email || '' }));
           setInspectors(filtered);
         } else {
           setInspectors([]);
@@ -81,12 +116,21 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
     } catch (e) { }
   }, []);
 
-  const handleAssignInspector = (auditId: string, inspectorName: string) => {
+  const handleAssignInspector = async (auditId: string, inspectorId: string, inspectorName: string) => {
     const updated = { ...assignedInspectors, [auditId]: inspectorName };
     setAssignedInspectors(updated);
     try {
       localStorage.setItem('inventory_assigned_inspectors', JSON.stringify(updated));
-    } catch (e) { }
+      await apiRequest(`/api/admin/audits/${auditId}/assign`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ inspector_id: inspectorId })
+      });
+    } catch (e) { 
+      console.warn("Failed to assign inspector via API", e);
+    }
   };
 
   useEffect(() => {
@@ -98,6 +142,25 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
         try {
           const auditsData = await apiRequest('/api/audits');
           if (Array.isArray(auditsData)) {
+            const requests: any[] = [];
+            auditsData.forEach((audit: any) => {
+              const cl = audit.client || {};
+              if (cl.profile_change_request) {
+                try {
+                  const reqData = JSON.parse(cl.profile_change_request);
+                  requests.push({
+                    auditId: audit.id,
+                    clientId: cl.id,
+                    clientName: cl.full_name || 'Naamloos',
+                    oldAddress: cl.address || 'Geen adres',
+                    newAddress: reqData.address || '',
+                    newData: reqData
+                  });
+                } catch (e) {}
+              }
+            });
+            setPendingRequests(requests);
+
             clientsData = auditsData.map((audit: any) => {
               const bd = audit.building_details || {};
               const client = audit.client || {};
@@ -110,6 +173,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
                 email: client.email || '',
                 phoneNumber: client.phone || '',
                 address: fullAddress,
+                inspectorName: audit.inspector?.full_name || undefined,
                 createdAt: audit.created_at ? new Date(audit.created_at).getTime() : Date.now(),
                 updatedAt: audit.updated_at ? new Date(audit.updated_at).getTime() : Date.now()
               };
@@ -137,7 +201,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
               : `PRJ-${client.id.substring(4, 9).toUpperCase()}`,
             owner: client.fullName || t('inventory.untitled') || 'Naamloos',
             date: new Date(client.updatedAt || client.createdAt || Date.now()),
-            rawRecord: client
+            rawRecord: client,
+            inspectorName: (client as any).inspectorName
           };
         });
         setAudits(mapped);
@@ -153,11 +218,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
   // Fetch inspectors for dropdown (accessible to BACKOFFICE)
   useEffect(() => {
     const fetchInspectors = async () => {
+      const currentRole = localStorage.getItem('auth_role') || '';
+      if (currentRole.toUpperCase().includes('INSPECT')) return;
       try {
         const users = await apiRequest('/api/users');
         const inspectorNames = (users as any[])
           .filter(u => u.role === 'INSPECTOR')
-          .map(u => u.full_name || u.email);
+          .map(u => ({ id: u.id, name: u.full_name || u.email }));
         setInspectors(inspectorNames);
       } catch (err) {
         console.warn('Failed to load inspectors:', err);
@@ -191,7 +258,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
     
     const matchesCity = selectedCity ? audit.city === selectedCity : true;
 
-    const assignedInsp = assignedInspectors[audit.id];
+    const assignedInsp = assignedInspectors[audit.id] || audit.inspectorName;
     let matchesInspector = true;
     if (selectedInspectorFilter === 'unassigned') {
       matchesInspector = !assignedInsp;
@@ -244,6 +311,32 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
             {t('inventory.welcomeBack', { name: userName })}
           </h1>
         </motion.div>
+
+        {/* Pending Change Requests Notification Banner */}
+        {pendingRequests.length > 0 && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
+             <div className="flex items-center gap-2 text-amber-800 font-bold text-sm">
+                <AlertTriangle size={18} />
+                <span>Er zijn openstaande profielwijzigingsverzoeken:</span>
+             </div>
+             <div className="space-y-2">
+                {pendingRequests.map(req => (
+                   <div key={req.auditId} className="flex items-center justify-between bg-white border border-amber-100 rounded-xl p-3 text-xs">
+                      <div>
+                         <p className="font-bold text-gray-800">{req.clientName}</p>
+                         <p className="text-gray-500">{req.oldAddress} → <span className="font-semibold text-primary">{req.newAddress}</span></p>
+                      </div>
+                      <button 
+                         onClick={() => handleApproveRequest(req)}
+                         className="px-3 py-1.5 bg-primary text-white font-bold rounded-lg hover:bg-primary/90 transition-all cursor-pointer"
+                      >
+                         Goedkeuren
+                      </button>
+                   </div>
+                ))}
+             </div>
+          </div>
+        )}
 
         {/* Search Bar section */}
         <motion.div 
@@ -410,79 +503,83 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
             </div>
 
             {/* Vertical Separator */}
-            <div className="h-5 w-px bg-outline-variant/10 mx-1 hidden min-[480px]:block" />
+            {!isInspector && (
+              <div className="h-5 w-px bg-outline-variant/10 mx-1 hidden min-[480px]:block" />
+            )}
 
             {/* Inspector Filter Dropdown Selector */}
-            <div className="relative">
-              <button 
-                type="button"
-                onClick={() => {
-                  setIsInspectorDropdownOpen(!isInspectorDropdownOpen);
-                  setIsCityDropdownOpen(false);
-                  setIsTimeDropdownOpen(false);
-                }}
-                className={`flex items-center justify-between gap-2 px-4 py-2 border rounded-xl text-xs font-bold transition-all cursor-pointer select-none ${
-                  selectedInspectorFilter 
-                    ? 'border-primary bg-primary/10 text-primary' 
-                    : 'border-outline-variant/15 bg-white text-on-surface-variant/60 hover:bg-gray-50'
-                }`}
-              >
-                <span>
-                  {selectedInspectorFilter === null && tr('inventory.filterInspector', 'Filter op inspecteur')}
-                  {selectedInspectorFilter === 'unassigned' && tr('inventory.unassigned', 'Niet toegewezen')}
-                  {selectedInspectorFilter !== null && selectedInspectorFilter !== 'unassigned' && selectedInspectorFilter}
-                </span>
-                <ChevronDown size={13} className={`text-on-surface-variant/40 transition-transform ${isInspectorDropdownOpen ? 'rotate-180' : ''}`} />
-              </button>
-              
-              {isInspectorDropdownOpen && (
-                <>
-                  <div className="fixed inset-0 z-40" onClick={() => setIsInspectorDropdownOpen(false)} />
-                  <div className="absolute left-0 mt-1.5 w-52 bg-white border border-outline-variant/10 rounded-xl shadow-lg py-1 z-50 animate-in fade-in slide-in-from-top-1 duration-100">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedInspectorFilter(null);
-                        setIsInspectorDropdownOpen(false);
-                      }}
-                      className={`w-full text-left px-4 py-2 text-xs font-bold hover:bg-gray-50 transition-colors cursor-pointer ${
-                        selectedInspectorFilter === null ? 'text-primary bg-primary/5' : 'text-on-surface-variant/70'
-                      }`}
-                    >
-                      {tr('inventory.allInspectors', 'Alle inspecteurs')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedInspectorFilter('unassigned');
-                        setIsInspectorDropdownOpen(false);
-                      }}
-                      className={`w-full text-left px-4 py-2 text-xs font-bold hover:bg-gray-50 transition-colors cursor-pointer ${
-                        selectedInspectorFilter === 'unassigned' ? 'text-primary bg-primary/5' : 'text-amber-700 bg-amber-50/40'
-                      }`}
-                    >
-                      {tr('inventory.unassigned', 'Niet toegewezen')}
-                    </button>
-                    <div className="my-1 border-t border-outline-variant/10" />
-                    {inspectors.map((insp) => (
-                        <button
-                          key={insp}
-                          type="button"
-                          onClick={() => {
-                            setSelectedInspectorFilter(insp);
-                            setIsInspectorDropdownOpen(false);
-                          }}
-                          className={`w-full text-left px-4 py-2 text-xs font-bold hover:bg-gray-50 transition-colors cursor-pointer ${
-                            selectedInspectorFilter === insp ? 'text-primary bg-primary/5' : 'text-on-surface-variant/70'
-                          }`}
-                        >
-                          {insp}
-                        </button>
-                      ))}
-                  </div>
-                </>
-              )}
-            </div>
+            {!isInspector && (
+              <div className="relative">
+                <button 
+                  type="button"
+                  onClick={() => {
+                    setIsInspectorDropdownOpen(!isInspectorDropdownOpen);
+                    setIsCityDropdownOpen(false);
+                    setIsTimeDropdownOpen(false);
+                  }}
+                  className={`flex items-center justify-between gap-2 px-4 py-2 border rounded-xl text-xs font-bold transition-all cursor-pointer select-none ${
+                    selectedInspectorFilter 
+                      ? 'border-primary bg-primary/10 text-primary' 
+                      : 'border-outline-variant/15 bg-white text-on-surface-variant/60 hover:bg-gray-50'
+                  }`}
+                >
+                  <span>
+                    {selectedInspectorFilter === null && tr('inventory.filterInspector', 'Filter op inspecteur')}
+                    {selectedInspectorFilter === 'unassigned' && tr('inventory.unassigned', 'Niet toegewezen')}
+                    {selectedInspectorFilter !== null && selectedInspectorFilter !== 'unassigned' && selectedInspectorFilter}
+                  </span>
+                  <ChevronDown size={13} className={`text-on-surface-variant/40 transition-transform ${isInspectorDropdownOpen ? 'rotate-180' : ''}`} />
+                </button>
+                
+                {isInspectorDropdownOpen && (
+                  <>
+                    <div className="fixed inset-0 z-40" onClick={() => setIsInspectorDropdownOpen(false)} />
+                    <div className="absolute left-0 mt-1.5 w-52 bg-white border border-outline-variant/10 rounded-xl shadow-lg py-1 z-50 animate-in fade-in slide-in-from-top-1 duration-100">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedInspectorFilter(null);
+                          setIsInspectorDropdownOpen(false);
+                        }}
+                        className={`w-full text-left px-4 py-2 text-xs font-bold hover:bg-gray-50 transition-colors cursor-pointer ${
+                          selectedInspectorFilter === null ? 'text-primary bg-primary/5' : 'text-on-surface-variant/70'
+                        }`}
+                      >
+                        {tr('inventory.allInspectors', 'Alle inspecteurs')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedInspectorFilter('unassigned');
+                          setIsInspectorDropdownOpen(false);
+                        }}
+                        className={`w-full text-left px-4 py-2 text-xs font-bold hover:bg-gray-50 transition-colors cursor-pointer ${
+                          selectedInspectorFilter === 'unassigned' ? 'text-primary bg-primary/5' : 'text-amber-700 bg-amber-50/40'
+                        }`}
+                      >
+                        {tr('inventory.unassigned', 'Niet toegewezen')}
+                      </button>
+                      <div className="my-1 border-t border-outline-variant/10" />
+                      {inspectors.map((insp) => (
+                          <button
+                            key={insp.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedInspectorFilter(insp.name);
+                              setIsInspectorDropdownOpen(false);
+                            }}
+                            className={`w-full text-left px-4 py-2 text-xs font-bold hover:bg-gray-50 transition-colors cursor-pointer ${
+                              selectedInspectorFilter === insp.name ? 'text-primary bg-primary/5' : 'text-on-surface-variant/70'
+                            }`}
+                          >
+                            {insp.name}
+                          </button>
+                        ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Wis Filters Link */}
@@ -561,32 +658,48 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
 
                 <div className="flex items-center gap-3 shrink-0 flex-wrap sm:flex-nowrap">
                   {/* Assign Inspector Selector Dropdown */}
-                  <div className="flex flex-col min-w-[170px]">
-                    <label className="text-[9px] font-black uppercase text-on-surface-variant/40 tracking-wider mb-1">
-                      {tr('inventory.assignInspector', 'Toegewezen Inspecteur')}
-                    </label>
-                    <div className="relative">
-                      <select
-                        value={assignedInspectors[audit.id] || ''}
-                        onChange={(e) => handleAssignInspector(audit.id, e.target.value)}
-                        className="w-full bg-white border border-outline-variant/20 hover:border-primary/40 rounded-xl px-3 py-2 text-xs font-bold text-on-background focus:outline-none focus:ring-2 focus:ring-primary cursor-pointer shadow-2xs appearance-none pr-8 transition-colors"
-                      >
-                        <option value="">-- Selecteer Inspecteur --</option>
-                        {inspectors.map((insp) => (
-                            <option key={insp} value={insp}>
-                              {insp}
-                            </option>
-                          ))}
-                      </select>
-                      <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant/50 pointer-events-none" />
+                  {!isInspector && (
+                    <div className="flex flex-col min-w-[170px]">
+                      <label className="text-[9px] font-black uppercase text-on-surface-variant/40 tracking-wider mb-1">
+                        {tr('inventory.assignInspector', 'Toegewezen Inspecteur')}
+                      </label>
+                      <div className="relative">
+                        <select
+                          value={audit.id in assignedInspectors ? (inspectors.find(i => i.name === assignedInspectors[audit.id])?.id || '') : (inspectors.find(i => i.name === audit.inspectorName)?.id || '')}
+                          onChange={(e) => {
+                            const selectedId = e.target.value;
+                            if (!selectedId) {
+                              if (window.confirm(tr('inventory.confirmUnassign', 'Weet je zeker dat je de toewijzing voor deze audit wilt verwijderen?'))) {
+                                handleAssignInspector(audit.id, '', '');
+                              }
+                            } else {
+                              const selectedInsp = inspectors.find(i => i.id === selectedId);
+                              if (selectedInsp) {
+                                if (window.confirm(t('inventory.confirmAssign', { name: selectedInsp.name }) || `Weet je zeker dat je deze audit wilt toewijzen aan ${selectedInsp.name}?`)) {
+                                  handleAssignInspector(audit.id, selectedInsp.id, selectedInsp.name);
+                                }
+                              }
+                            }
+                          }}
+                          className="w-full bg-white border border-outline-variant/20 hover:border-primary/40 rounded-xl px-3 py-2 text-xs font-bold text-on-background focus:outline-none focus:ring-2 focus:ring-primary cursor-pointer shadow-2xs appearance-none pr-8 transition-colors"
+                        >
+                          <option value="">-- Selecteer Inspecteur --</option>
+                          {inspectors.map((insp) => (
+                              <option key={insp.id} value={insp.id}>
+                                {insp.name}
+                              </option>
+                            ))}
+                        </select>
+                        <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant/50 pointer-events-none" />
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {/* Audit trigger button (styled forest green of massEPA) */}
                   <button
                     type="button"
                     onClick={() => {
-                      const chosenInspector = assignedInspectors[audit.id];
+                      const chosenInspector = assignedInspectors[audit.id] || audit.inspectorName;
                       if (chosenInspector) {
                         try {
                           const clientId = audit.id;

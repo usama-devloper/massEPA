@@ -580,7 +580,8 @@
       "tapwaterSystemBrandType": "Tapwater - merk & type",
       "generalView": "Algemeen overzicht",
       "roofWindows": "Dakramen",
-      "crawlSpace": "Kruipruimte"
+      "crawlSpace": "Kruipruimte",
+      "coolingSystem": "Koelsysteem"
     }
   },
   "photoInterior": {
@@ -927,6 +928,8 @@
     }
   },
   "structural": {
+    "noPhotosUploaded": "Geen foto's geüpload",
+    "addPhoto": "Foto toevoegen",
     "title": "Constructiedetails",
     "door": "Deur",
     "window": "Raam",
@@ -1360,7 +1363,9 @@
     "startAudit": "Start audit",
     "loading": "Projecten laden...",
     "untitled": "Naamloos",
-    "noAddress": "Geen adres"
+    "noAddress": "Geen adres",
+    "confirmAssign": "Weet je zeker dat je deze audit wilt toewijzen aan {name}?",
+    "confirmUnassign": "Weet je zeker dat je de toewijzing voor deze audit wilt verwijderen?"
   },
   "overstek": {
     "title": "Overstek & belemmering Details",

@@ -27,44 +27,68 @@ export function formatProfileAddress(parts: ProfileAddressParts): string {
 }
 
 export function parseProfileAddress(address: string): ProfileAddressParts {
-  const fallback = DEFAULT_BEOWNER_PROFILE.addressParts;
-  const cleaned = address.trim();
-  if (!cleaned) return { ...fallback };
+  const cleaned = address.trim().replace(/,/g, '');
+  if (!cleaned) return { straatnaam: '', houseNumber: '', toev: '', postcode: '', woonplaats: '' };
 
-  const pcMatch = cleaned.match(/\b(\d{4})\s*([A-Za-z]{2})\b/);
-  if (!pcMatch) {
+  const pcMatchs = cleaned.match(/\b(\d{4})\s*([A-Za-z]{2})\b/g);
+  let pcIndex = -1;
+  let pcStr = "";
+  if (pcMatchs && pcMatchs.length > 0) {
+      const lastMatch = pcMatchs[pcMatchs.length - 1];
+      pcIndex = cleaned.lastIndexOf(lastMatch);
+      pcStr = lastMatch;
+  }
+
+  if (pcIndex === -1) {
     const streetMatch = cleaned.match(/^(.+?)\s+(\d+)([a-zA-Z])?$/);
     if (streetMatch) {
       return {
         straatnaam: streetMatch[1].trim(),
         houseNumber: streetMatch[2],
         toev: streetMatch[3] || '',
-        postcode: fallback.postcode,
-        woonplaats: fallback.woonplaats,
+        postcode: '',
+        woonplaats: '',
       };
     }
-    return { ...fallback, straatnaam: cleaned };
+    return { straatnaam: cleaned, houseNumber: '', toev: '', postcode: '', woonplaats: '' };
   }
 
-  const postcode = `${pcMatch[1]} ${pcMatch[2].toUpperCase()}`;
-  const beforePc = cleaned.slice(0, pcMatch.index).trim();
-  const afterPc = cleaned.slice(pcMatch.index! + pcMatch[0].length).trim();
+  const pcMatchArr = pcStr.match(/^(\d{4})\s*([A-Za-z]{2})$/);
+  const postcode = pcMatchArr ? `${pcMatchArr[1]} ${pcMatchArr[2].toUpperCase()}` : pcStr.toUpperCase();
 
-  const streetMatch = beforePc.match(/^(.+?)\s+(\d+)(?:\s+([^\d]+))?$/);
+  let beforePc = cleaned.slice(0, pcIndex).trim();
+  let afterPc = cleaned.slice(pcIndex + pcStr.length).trim();
+
+  let streetPart = beforePc;
+  let woonplaatsPart = afterPc;
+
+  if (!beforePc && afterPc) {
+      streetPart = afterPc;
+      woonplaatsPart = ''; 
+  }
+
+  const streetMatch = streetPart.match(/^(.+?)\s+(\d+)(?:\s+([^\d\s]+))?$/);
   if (streetMatch) {
+    // If the "toev" captured is actually a city name (like Almere), this happens when postcode was at start and city is at the end of the street part
+    let toev = streetMatch[3]?.trim() || '';
+    if (toev.length > 2 && !woonplaatsPart) {
+       woonplaatsPart = toev;
+       toev = '';
+    }
     return {
       straatnaam: streetMatch[1].trim(),
       houseNumber: streetMatch[2],
-      toev: streetMatch[3]?.trim() || '',
+      toev: toev,
       postcode,
-      woonplaats: afterPc || fallback.woonplaats,
+      woonplaats: woonplaatsPart,
     };
   }
 
   return {
-    ...fallback,
-    straatnaam: beforePc || fallback.straatnaam,
+    straatnaam: streetPart,
+    houseNumber: '',
+    toev: '',
     postcode,
-    woonplaats: afterPc || fallback.woonplaats,
+    woonplaats: woonplaatsPart,
   };
 }

@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { InspectionData } from './backofficeTypes';
+import { createPortal } from 'react-dom';
+import { InspectionData, ConstructionRow } from './backofficeTypes';
 import {
   FileText,
   Trash2,
@@ -24,8 +25,12 @@ import {
 import { useLanguage } from '../../context/LanguageContext';
 import { PhotoViewerModal } from '../../components/common/PhotoViewerModal';
 import { slidesFromUrls } from '../../utils/photoViewer';
-import { apiRequest } from '../../services/api';
-import { getPhotoDisplayUrl } from '../../utils/photoApiSync';
+import { ConstructieEditModal } from '../../components/common/ConstructieEditModal';
+import { BouwkundigEditModal, BouwkundigRow } from '../../components/common/BouwkundigEditModal';
+import { KozijnEditModal } from '../../components/common/KozijnEditModal';
+import { ConfirmModal } from '../../components/common/ConfirmModal';
+import InstallatieView from './InstallatieView';
+import { apiRequest, getPhotoDisplayUrl } from '../../services/api';
 
 interface InvoersheetViewProps {
   data: InspectionData;
@@ -39,7 +44,7 @@ const defaultBouwkundigRows = [
 ];
 
 const defaultKozijnenLibrary = [
-  { id: 'k1', naam: 'D1', width: '1.33', height: '2.46', area: '1.98', constructie: '1520 + 1920_Deur ongeÃ¯soleerd (U = 3.40)' }
+  { id: 'k1', naam: 'D1', width: '1.33', height: '2.46', area: '1.98', constructie: '1520 + 1920_Deur ongeïsoleerd (U = 3.40)' }
 ];
 
 const DynamicMasonryImage = React.memo(({ 
@@ -112,54 +117,25 @@ const DynamicMasonryImage = React.memo(({
 const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onViewChange }) => {
   const { t, locale } = useLanguage();
   const [activeTab, setActiveTab] = useState<'p1' | 'p2' | 'p3' | 'p4'>('p1');
+  const [categoryToDelete, setCategoryToDelete] = useState<{ instId: string; cat: string } | null>(null);
+  const [installationToDelete, setInstallationToDelete] = useState<string | null>(null);
+  const [showInstallatieModal, setShowInstallatieModal] = useState(false);
+  const [constructieToDelete, setConstructieToDelete] = useState<string | null>(null);
+  const [bouwkundigToDelete, setBouwkundigToDelete] = useState<number | null>(null);
+  
+  const [isBouwkundigModalOpen, setIsBouwkundigModalOpen] = useState(false);
+  const [editingKozijnRow, setEditingKozijnRow] = useState<any>(null);
+  const [editingBouwkundigRow, setEditingBouwkundigRow] = useState<BouwkundigRow | null>(null);
+  const [editingBouwkundigIndex, setEditingBouwkundigIndex] = useState<number | null>(null);
+
   const [isPrinting, setIsPrinting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const activeUploadKeyRef = useRef<string | null>(null);
-  const activeUploadContextRef = useRef<{ type?: 'bouwkundig' | 'kozijn', id?: string, index?: number, instId?: string } | null>(null);
+  const activeUploadContextRef = useRef<{ type?: 'bouwkundig' | 'kozijn' | 'constructie', id?: string, index?: number, instId?: string } | null>(null);
 
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
   const [lightboxPhotos, setLightboxPhotos] = useState<string[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState(0);
-  const [allAuditPhotos, setAllAuditPhotos] = useState<any[]>([]);
-
-  useEffect(() => {
-    const fetchAllPhotos = async () => {
-      try {
-        let list: any[] = [];
-        if (data && data.id && !data.id.startsWith('cli_')) {
-          try {
-            const res = await apiRequest(`/api/audits/${data.id}/photos`, { method: 'GET' });
-            if (Array.isArray(res) && res.length > 0) {
-              list = res;
-            }
-          } catch {}
-        }
-        try {
-          const audits = await apiRequest('/api/audits', { method: 'GET' });
-          if (Array.isArray(audits) && audits.length > 0) {
-            for (const audit of audits) {
-              try {
-                const res = await apiRequest(`/api/audits/${audit.id}/photos`, { method: 'GET' });
-                if (Array.isArray(res) && res.length > 0) {
-                  const existingIds = new Set(list.map(p => p.id));
-                  for (const p of res) {
-                    if (!existingIds.has(p.id)) {
-                      list.push(p);
-                    }
-                  }
-                }
-              } catch {}
-            }
-          }
-        } catch {}
-        setAllAuditPhotos(list);
-      } catch (err) {
-        console.error('Failed to fetch audit photos in InvoersheetView:', err);
-      }
-    };
-
-    void fetchAllPhotos();
-  }, [data?.id]);
 
   const openLightbox = (photos: string[], index: number) => {
     setLightboxPhotos(photos);
@@ -183,7 +159,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
     title: string;
     existingPhotoUrl?: string;
     visiblePhotos?: string[];
-    itemContext?: { type: 'bouwkundig' | 'kozijn'; id: string; index?: number };
+    itemContext?: { type: 'bouwkundig' | 'kozijn' | 'constructie'; id: string; index?: number };
   } | null>(null);
 
   const safeSetItem = (key: string, value: string) => {
@@ -195,40 +171,40 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
   };
 
   const installations = data.installations || {
-    ventSysteem: '-',
-    ventMerkType: '-',
-    ventSpecsBcrg: '-',
-    ventVentilatiesysteem: '-',
-    ventSubsysteem: '-',
-    ventLuchtdichtheid: '-',
-    ventVentilatoren: '-',
-    ventTypeVentilator: '-',
-    ventCode: '-',
+    ventSysteem: 'Mechanische afvoer',
+    ventMerkType: 'Itho Daalderop CVE-S',
+    ventSpecsBcrg: 'BCRG 2023.0124',
+    ventVentilatiesysteem: 'Type C.4a',
+    ventSubsysteem: 'Woonhuisventilator',
+    ventLuchtdichtheid: 'Klasse 2',
+    ventVentilatoren: 'Gelijkstroom',
+    ventTypeVentilator: 'Centrifugaal',
+    ventCode: 'V-01-IDCVE',
 
-    verwarmSysteem: '-',
-    verwarmMerkType: '-',
-    verwarmSpecsBcrg: '-',
-    verwarmTypeopwekker: '-',
-    verwarmTypeToestel: '-',
-    verwarmDistributiemedium: '-',
-    verwarmWatertemprater: '-',
-    verwarmAfgiftesysteem: '-',
-    verwarmCode: '-',
-    verwarmRegeling: '-',
+    verwarmSysteem: 'HR-Combiketel',
+    verwarmMerkType: 'Nefit Trendline HRC30',
+    verwarmSpecsBcrg: 'BCRG 2022.0911',
+    verwarmTypeopwekker: 'Gasgestookte ketel',
+    verwarmTypeToestel: 'Individueel',
+    verwarmDistributiemedium: 'Water',
+    verwarmWatertemprater: '55°C / 45°C',
+    verwarmAfgiftesysteem: 'LT Radiatoren + Vloer',
+    verwarmCode: 'W-01-NEF-T',
+    verwarmRegeling: 'Weersafhankelijk',
 
-    tapSysteem: '-',
-    tapMerkType: '-',
+    tapSysteem: 'Gecombineerd met CV',
+    tapMerkType: 'Nefit Trendline (Interne)',
     tapSpecsBcrg: '-',
-    tapTypeInstallatie: '-',
+    tapTypeInstallatie: 'Individueel',
     tapTypeOpwekker: '-',
     tapTypeToestel: '-',
-    tapCode: '-',
-    tapAfgifteKeuken: '-',
-    tapAfgifteBadkamer: '-',
-    tapCirculatieleiding: '-',
-    tapDwtw: '-',
+    tapCode: 'TW-01-COMBI',
+    tapAfgifteKeuken: 'L <= 3m',
+    tapAfgifteBadkamer: 'L <= 1m',
+    tapCirculatieleiding: 'Niet aanwezig',
+    tapDwtw: 'Niet aanwezig',
 
-    koelSysteem: '-',
+    koelSysteem: 'Niet aanwezig',
     koelMerkType: '-',
     koelSpecsBcrg: '-',
     koelTypeInstallatie: '-',
@@ -239,21 +215,32 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
     koelAfgiftesysteem: '-',
     koelRegeling: '-',
 
-    zonSysteem: '-',
-    zonMerkType: '-',
+    zonSysteem: 'PV-panelen',
+    zonMerkType: 'JA Solar Mono',
     zonSpecsBcrg: '-',
-    zonAantal: '-',
-    zonHellingshook: '-',
-    zonCode: '-',
-    zonOppPerPanelen: '-',
-    zonWattpiekvermogen: '-',
-    zonBouwintegratie: '-',
-    zonOrientatie: '-',
+    zonAantal: '12 stuks',
+    zonHellingshook: '35° (Zuid-West)',
+    zonCode: 'PV-01-JASOL',
+    zonOppPerPanelen: '1.75 m²',
+    zonWattpiekvermogen: '410 Wp / paneel',
+    zonBouwintegratie: 'Op dakbedekking',
+    zonOrientatie: 'Zuid-West',
   };
 
 
 
   const [fieldFlags, setFieldFlags] = useState<Record<string, 'red' | 'yellow' | 'green' | null>>({});
+  const [fieldRoles, setFieldRoles] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const clientId = data.clientId || 'default';
+    try {
+      const savedRoles = localStorage.getItem(`field_roles_${clientId}`);
+      if (savedRoles) {
+        setFieldRoles(JSON.parse(savedRoles));
+      }
+    } catch {}
+  }, [data.clientId]);
 
   // Helper to resolve the correct localStorage key and subkey for a given invoersheet fieldKey
   const resolveFlagNamespace = (fieldKey: string) => {
@@ -282,12 +269,10 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
         subKey = fieldKey.substring('algemeen.woning.'.length);
       } else if (fieldKey.startsWith('algemeen.technical.')) {
         const technicalSuffix = fieldKey.substring('algemeen.technical.'.length);
-        if (technicalSuffix.startsWith('gboTs.')) {
-          const idx = technicalSuffix.substring('gboTs.'.length);
-          subKey = `gbot-${idx}`;
-        } else {
-          subKey = technicalSuffix;
-        }
+        if (technicalSuffix === 'gboTs.0') subKey = 'gbot-0';
+        else if (technicalSuffix === 'gboTs.1') subKey = 'gbot-1';
+        else if (technicalSuffix === 'gboTs.2') subKey = 'gbot-2';
+        else subKey = technicalSuffix;
       }
       return {
         storageKey: `algemeen_flags_${clientId}`,
@@ -416,66 +401,30 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
 
       // 2. Load woning / algemeen flags
       try {
-        let parsed: Record<string, any> = {};
-        if (data.algemeen?.field_flags) {
-          try {
-            parsed = JSON.parse(data.algemeen.field_flags);
-          } catch {}
-        }
         const saved = localStorage.getItem(`algemeen_flags_${clientId}`);
         if (saved) {
-          try {
-            parsed = { ...parsed, ...JSON.parse(saved) };
-          } catch {}
+          const parsed = JSON.parse(saved);
+          Object.keys(parsed).forEach(k => {
+            if (k === 'gbot-0') {
+              compiledFlags['algemeen.technical.gboTs.0'] = parsed[k];
+            } else if (k === 'gbot-1') {
+              compiledFlags['algemeen.technical.gboTs.1'] = parsed[k];
+            } else if (k === 'gbot-2') {
+              compiledFlags['algemeen.technical.gboTs.2'] = parsed[k];
+            } else if (k === 'bouwfase' || k === 'opname' || k === 'adres' || k === 'postcode' || k === 'plaats' || k === 'pandId' || k === 'vboId' || k === 'wijk' || k === 'gemeent' || k === 'svbStatus' || k === 'bron' || k === 'gebouwtype' || k === 'subtype' || k === 'daktype' || k === 'ligging' || k === 'gebouwhoogte' || k === 'floorConstructieType' || k === 'wallConstructieType' || k === 'technischComplex' || k === 'financieelComplex') {
+              compiledFlags[`algemeen.woning.${k}`] = parsed[k];
+            } else {
+              compiledFlags[`algemeen.technical.${k}`] = parsed[k];
+            }
+          });
         }
-        if (Object.keys(parsed).length > 0) {
-          safeSetItem(`algemeen_flags_${clientId}`, JSON.stringify(parsed));
-        }
-
-        Object.keys(parsed).forEach(k => {
-          if (k.startsWith('gbot-')) {
-            const idx = k.substring('gbot-'.length);
-            compiledFlags[`algemeen.technical.gboTs.${idx}`] = parsed[k];
-          } else if (['bouwfase', 'opname', 'adres', 'postcode', 'plaats', 'pandId', 'vboId', 'wijk', 'gemeent', 'svbStatus', 'bron', 'gebouwtype', 'subtype', 'daktype', 'ligging', 'gebouwhoogte', 'floorConstructieType', 'wallConstructieType', 'technischComplex', 'financieelComplex'].includes(k)) {
-            compiledFlags[`algemeen.woning.${k}`] = parsed[k];
-          } else {
-            compiledFlags[`algemeen.technical.${k}`] = parsed[k];
-          }
-        });
       } catch { }
 
       // 3. Load installatie flags
       try {
-        let parsed: Record<string, any> = {};
-        
-        // A. Load from database arrays first
-        const categories = ['verwarming', 'ventilatie', 'tapwater', 'koeling', 'zonnepanelen'];
-        categories.forEach(cat => {
-          const rows = (data as any)[cat];
-          if (Array.isArray(rows)) {
-            rows.forEach((row: any) => {
-              if (row.field_flags) {
-                try {
-                  parsed = { ...parsed, ...JSON.parse(row.field_flags) };
-                } catch {}
-              }
-            });
-          }
-        });
-
-        // B. Merge with localStorage flags
         const saved = localStorage.getItem(`installatie_flags_${clientId}`);
         if (saved) {
-          try {
-            parsed = { ...parsed, ...JSON.parse(saved) };
-          } catch {}
-        }
-
-        if (Object.keys(parsed).length > 0) {
-          safeSetItem(`installatie_flags_${clientId}`, JSON.stringify(parsed));
-        }
-
-        if (Object.keys(parsed).length > 0) {
+          const parsed = JSON.parse(saved);
           const flagSubKeyMap: Record<string, string> = {
             ventTypeToestel: 'system_Ventilatie',
             ventIdentiekeSystemen: 'count_Ventilatie',
@@ -569,16 +518,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
       window.removeEventListener('storage', loadFlags);
       window.removeEventListener('focus', loadFlags);
     };
-  }, [
-    data.clientId,
-    data.constructies,
-    data.algemeen?.field_flags,
-    data.verwarming,
-    data.ventilatie,
-    data.tapwater,
-    data.koeling,
-    data.zonnepanelen
-  ]);
+  }, [data.clientId, data.constructies]);
 
   const toggleFieldFlag = (fieldKey: string) => {
     const clientId = data.clientId || 'default';
@@ -606,37 +546,6 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
           storedObj[subKey] = next;
         }
         safeSetItem(storageKey, JSON.stringify(storedObj));
-
-        if (storageKey.startsWith('algemeen_flags_')) {
-          onChange('algemeen.field_flags', JSON.stringify(storedObj));
-        } else if (storageKey.startsWith('installatie_flags_')) {
-          onChange('installations.field_flags', JSON.stringify(storedObj));
-          try {
-            const listSaved = localStorage.getItem(`mepa_installations_list_${clientId}`);
-            if (listSaved) {
-              const list = JSON.parse(listSaved);
-              const underscoreIndex = subKey.indexOf('_');
-              const instId = underscoreIndex > 0 ? subKey.substring(0, underscoreIndex) : '1';
-              const updatedList = list.map((inst: any) => {
-                if (inst.id === instId) {
-                  return {
-                    ...inst,
-                    field_flags: JSON.stringify(storedObj),
-                    details: {
-                      ...(inst.details || {}),
-                      field_flags: JSON.stringify(storedObj)
-                    }
-                  };
-                }
-                return inst;
-              });
-              localStorage.setItem(`mepa_installations_list_${clientId}`, JSON.stringify(updatedList));
-              onChange('allInstallations', updatedList as any);
-            }
-          } catch (e) {
-            console.error('Failed to sync installations list flags:', e);
-          }
-        }
       } catch (e) {
         console.error('Failed to save flag to localstorage', e);
       }
@@ -654,7 +563,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
         updated[`constructie_${subKey}_kozijn`] = next;
         updated[`constructie_${subKey}_glas`] = next;
         updated[`constructie_${subKey}_isolatie`] = next;
-        handleRealConstructieChange(subKey, 'field_flags', next || '');
+        handleRealConstructieChange(subKey, 'flag', next || '');
       } else {
         updated[fieldKey] = next;
         if (fieldKey.startsWith('installations.')) {
@@ -668,6 +577,121 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
 
       return updated;
     });
+  };
+
+  const setFieldFlag = (fieldKey: string, next: 'red' | 'yellow' | 'green' | null) => {
+    const clientId = data.clientId || 'default';
+    const res = resolveFlagNamespace(fieldKey);
+    if (!res) return;
+
+    const { storageKey, subKey } = res;
+
+    setFieldFlags(prev => {
+      try {
+        let storedObj: Record<string, any> = {};
+        const saved = localStorage.getItem(storageKey);
+        if (saved) storedObj = JSON.parse(saved);
+
+        if (next === null) {
+          delete storedObj[subKey];
+        } else {
+          storedObj[subKey] = next;
+        }
+        safeSetItem(storageKey, JSON.stringify(storedObj));
+      } catch (e) {
+        console.error('Failed to save flag to localstorage', e);
+      }
+
+      const updated = { ...prev };
+
+      if (storageKey.startsWith('constructie_flags_')) {
+        updated[`constructie_row_${subKey}`] = next;
+        updated[`constructie_${subKey}_invoer`] = next;
+        updated[`constructie_${subKey}_merk`] = next;
+        updated[`constructie_${subKey}_val`] = next;
+        updated[`constructie_${subKey}_g`] = next;
+        updated[`constructie_${subKey}_dikte`] = next;
+        updated[`constructie_${subKey}_code`] = next;
+        updated[`constructie_${subKey}_kozijn`] = next;
+        updated[`constructie_${subKey}_glas`] = next;
+        updated[`constructie_${subKey}_isolatie`] = next;
+        handleRealConstructieChange(subKey, 'flag', next || '');
+      } else {
+        updated[fieldKey] = next;
+        if (fieldKey.startsWith('installations.')) {
+          const alternateKey = 'installations_' + fieldKey.substring('installations.'.length);
+          updated[alternateKey] = next;
+        } else if (fieldKey.startsWith('installations_')) {
+          const alternateKey = 'installations.' + fieldKey.substring('installations_'.length);
+          updated[alternateKey] = next;
+        }
+      }
+
+      return updated;
+    });
+  };
+
+  const setFieldFlagGreen = (fieldKey: string) => {
+    const res = resolveFlagNamespace(fieldKey);
+    if (!res) return;
+
+    const { storageKey, subKey } = res;
+    const clientId = data.clientId || 'default';
+
+    let role = 'SYS';
+    const activeRole = localStorage.getItem('auth_role') || 'BACKOFFICE';
+    const activeUserName = localStorage.getItem('user_name') || 'Demo Inspector';
+    
+    if (activeRole.toUpperCase().includes('INSPECT') || activeUserName.toLowerCase().includes('inspector') || activeUserName.toLowerCase().includes('adviseur')) {
+      role = 'INS';
+    } else if (activeRole.toUpperCase() === 'BEWONER' || activeUserName.toLowerCase().includes('bewoner')) {
+      role = 'BWO';
+    } else {
+      role = 'SYS';
+    }
+
+    setFieldRoles(prev => {
+      const updated = { ...prev, [fieldKey]: role };
+      if (storageKey.startsWith('constructie_flags_')) {
+        updated[`constructie_row_${subKey}`] = role;
+      }
+      try {
+        safeSetItem(`field_roles_${clientId}`, JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+
+    if (role !== 'INS') return;
+    
+    // Check current flag directly from state, if not green, set it
+    setFieldFlags(prev => {
+      const current = prev[fieldKey];
+      if (current === 'green') return prev; // Avoid unnecessary re-renders
+      return prev;
+    });
+
+    setFieldFlag(fieldKey, 'green');
+  };
+
+  const renderRoleBadge = (fieldKey: string) => {
+    let role = fieldRoles[fieldKey];
+    if (!role) {
+      // Default to SYS for these complex rows, mirroring renderFormCell defaults
+      if (fieldKey.startsWith('constructie_row_') || fieldKey.startsWith('bouwkundig_') || fieldKey.startsWith('library_')) {
+        role = 'SYS';
+      } else {
+        return null;
+      }
+    }
+    return (
+      <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap ml-2 ${
+        role === 'INS' ? 'bg-[#c3ffc4] text-[#005a04]' :
+        role === 'SYS' ? 'bg-[#fff0c3] text-[#5a4200]' :
+        'bg-[#e2e2e2] text-[#4a4a4a]'
+      }`}>
+        {role}
+      </span>
+    );
   };
 
   const renderFlagCycleClicker = (fieldKey: string) => {
@@ -694,7 +718,39 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
     </div>
   );
 
+  const [editingConstructieRow, setEditingConstructieRow] = useState<ConstructionRow | null>(null);
 
+  const handleSaveConstructieRow = (updated: ConstructionRow) => {
+    const updatedConstructies = (data.constructies || []).map(r => r.id === updated.id ? updated : r);
+    if (!updatedConstructies.some(r => r.id === updated.id)) {
+      updatedConstructies.push(updated);
+    }
+    
+    const newFlags = { ...((data.installations as any)?.flags || {}) };
+    const flagKey = `constructie_row_${updated.id}`;
+    if (updated.flag) newFlags[flagKey] = updated.flag;
+    else delete newFlags[flagKey];
+    onChange('installations.flags', newFlags);
+
+    onChange('constructies', updatedConstructies as any);
+    setEditingConstructieRow(null);
+  };
+
+  const handleAddConstructieRow = (type: string) => {
+    const newId = `c-${Date.now()}`;
+    const tLang = t('structural.newElementPlaceholder', { type: type.toLowerCase() }) || `Nieuwe ${type.toLowerCase()}`;
+    setEditingConstructieRow({
+      id: newId,
+      type: type as any,
+      naam: tLang,
+      locatie: 'voorgevel',
+      invoer: 'Beslisschema',
+      isolatie: 'Yes',
+      area: '0.00',
+      rc: '0.0',
+      dakType: type === 'Dak' ? 'Hellend dak' : undefined,
+    });
+  };
 
   const [bouwkundig, setBouwkundig] = useState({
     voorgevelIso: 'H2Foam lite 60mm',
@@ -702,7 +758,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
     voorgevelGrens: 'Buitenlucht',
     voorgevelArea: '18.7 m2',
     kozijnenVoorgevel: [
-      { id: 'D1', area: '1.96', constructie: 'GeÃ¯soleerd', zonwering: 'Geen', hb: '', bb: '', ho: '', belemmering: 'Geen', imgKey: 'kozijnD1' as const },
+      { id: 'D1', area: '1.96', constructie: 'Geïsoleerd', zonwering: 'Geen', hb: '', bb: '', ho: '', belemmering: 'Geen', imgKey: 'kozijnD1' as const },
       { id: 'D1W', area: '0.28', constructie: 'TripleHR', zonwering: 'Geen', hb: '', bb: '', ho: '', belemmering: 'Geen', imgKey: 'kozijnD1W' as const },
       { id: 'W2', area: '2.58', constructie: 'HR++', zonwering: 'Geen', hb: '', bb: '', ho: '', belemmering: 'Geen', imgKey: 'kozijnW2' as const },
       { id: 'W4', area: '1.03', constructie: 'HR++', zonwering: 'Geen', hb: '', bb: '', ho: '', belemmering: 'Geen', imgKey: null },
@@ -829,49 +885,52 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
     solar_4: 'Zonne-panelen'
   };
 
+  const getCategoryFiles = (categoryName: string, instId: string) => {
+    const dbPhotos = (data.photos || [])
+      .filter(p => p.scope === 'installation' && p.category === categoryName && String(p.room_id) === String(instId))
+      .map(p => ({
+        id: p.id,
+        name: p.file_name || 'unnamed_file',
+        type: p.file_type || 'image/jpeg',
+        size: p.file_size ? `${(p.file_size / 1024).toFixed(0)} KB` : 'Gekoppeld',
+        dataUrl: getPhotoDisplayUrl(p.file_url),
+        isDb: true
+      }));
+
+    const filesKey = `files_${categoryName.replace(/[^a-zA-Z0-9_]/g, '')}`;
+    const allInst = data.allInstallations || [];
+    const inst = allInst.find((i: any) => String(i.id) === String(instId));
+    const localFiles = (inst?.details?.[filesKey]) || (data.installations as any)?.[filesKey] || [];
+    const merged = [...dbPhotos];
+    
+    localFiles.forEach((lf: any) => {
+      if (lf && lf.dataUrl) {
+        const lfId = lf.dataUrl.split('/').pop()?.split('.')[0] || '';
+        if (!merged.some(df => {
+          if (df.dataUrl === lf.dataUrl) return true;
+          const dfId = df.dataUrl ? df.dataUrl.split('/').pop()?.split('.')[0] : '';
+          return lfId && dfId && lfId === dfId;
+        })) {
+          merged.push(lf);
+        }
+      }
+    });
+
+    return merged;
+  };
+
   const getCategoryPhotoUrl = (category: string, index: number = 0): string | undefined => {
-    const key = `files_${category.replace(/[^a-zA-Z0-9_]/g, '')}`;
-    const files: any[] = (data.installations as any)?.[key] || [];
+    const activeId = localStorage.getItem('installatie_active_id_current') || '1';
+    const files = getCategoryFiles(category, activeId);
     const imageFiles = files.filter(f => f.type?.startsWith('image/'));
     return imageFiles[index]?.dataUrl;
   };
 
-  const getInstCategoryPhotoUrl = (instDetails: any, category: string, index: number = 0): string | undefined => {
-    // First check the direct database column photoUrl field
-    const photoUrlFieldMap: Record<string, string> = {
-      'Ventilatie': 'ventPhotoUrl',
-      'Verwarming': 'verwarmPhotoUrl',
-      'Tapwater': 'tapPhotoUrl',
-      'Koeling': 'koelPhotoUrl',
-      'Zonne-panelen': 'zonPhotoUrl'
-    };
-    const dbField = photoUrlFieldMap[category];
-    if (index === 0 && dbField && instDetails?.[dbField]) {
-      return getPhotoDisplayUrl(instDetails[dbField]);
-    }
-
-    // 1. Get database-backed photos from data.photos
-    const dbPhotos = (data.photos || [])
-      .filter(p => p.scope === 'installation' && p.category === category)
-      .map(p => ({
-        dataUrl: getPhotoDisplayUrl(p.file_url),
-        type: p.file_type || 'image/jpeg',
-        name: p.file_name || 'unnamed_file'
-      }));
-
-    // 2. Local files
-    const key = `files_${category.replace(/[^a-zA-Z0-9_]/g, '')}`;
-    const localFiles: any[] = instDetails?.[key] || [];
-    const imageFiles = localFiles.filter((f: any) => f.type?.startsWith('image/'));
-
-    const merged = [...dbPhotos];
-    imageFiles.forEach((lf: any) => {
-      if (!merged.some(df => df.name === lf.name)) {
-        merged.push(lf);
-      }
-    });
-
-    return merged[index]?.dataUrl;
+  const getInstCategoryPhotoUrl = (instDetails: any, category: string, index: number = 0, instId?: string): string | undefined => {
+    const targetInstId = instId || localStorage.getItem('installatie_active_id_current') || '1';
+    const files = getCategoryFiles(category, targetInstId);
+    const imageFiles = files.filter((f: any) => f.type?.startsWith('image/'));
+    return imageFiles[index]?.dataUrl;
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -978,27 +1037,61 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
           } else if (key) {
             const category = keyToCategoryMap[key];
             if (category) {
-              const filesKey = `files_${category.replace(/[^a-zA-Z0-9_]/g, '')}`;
               const activeId = localStorage.getItem('installatie_active_id_current') || '1';
-              const allInst = data.allInstallations || [];
-              const inst = allInst.find((i: any) => i.id === activeId);
-              const existingFiles = [...(inst?.details?.[filesKey] || (data.installations as any)?.[filesKey] || [])];
-              
-              const newFileObj = {
-                name: file.name || 'unnamed_image.jpg',
-                type: 'image/jpeg',
-                size: `${Math.round(dataUrl.length / 1024)} KB`,
-                dataUrl
-              };
+              const formData = new FormData();
+              formData.append('file', file);
+              formData.append('scope', 'installation');
+              formData.append('category', category);
+              formData.append('room_id', activeId);
 
-              existingFiles.push(newFileObj);
-              const newIndex = existingFiles.length - 1;
+              (async () => {
+                try {
+                  const response = await apiRequest(`/api/audits/${data.id}/photos`, {
+                    method: 'POST',
+                    body: formData,
+                  });
 
-              updateInstallationField(activeId, filesKey, existingFiles);
-              updateInstallationField(activeId, `selectedPhotoIndex_${key}`, newIndex.toString());
-              // Clean up any leftover buggy prefix state from the old deletion logic
-              updateInstallationField(activeId, `inst_${activeId}_selectedPhotoIndex_${key}`, undefined);
-              onChange(`installations.selectedPhotoIndex_${key}`, newIndex.toString());
+                  if (response && response.file_url) {
+                    const newPhoto = {
+                      id: response.id,
+                      audit_id: data.id,
+                      scope: 'installation',
+                      category,
+                      room_id: activeId,
+                      file_name: file.name,
+                      file_type: file.type,
+                      file_size: file.size,
+                      file_url: response.file_url,
+                      uploaded_at: new Date().toISOString()
+                    };
+                    
+                    const currentPhotos = data.photos || [];
+                    const photoUrlFieldMap: Record<string, string> = {
+                      'Ventilatie': 'ventPhotoUrl',
+                      'Verwarming': 'verwarmPhotoUrl',
+                      'Tapwater': 'tapPhotoUrl',
+                      'Koeling': 'koelPhotoUrl',
+                      'Zonne-panelen': 'zonPhotoUrl'
+                    };
+                    const detailKey = photoUrlFieldMap[category];
+                    if (detailKey) {
+                      updateInstallationField(activeId, detailKey, response.file_url);
+                    }
+                    
+                    onChange('photos', [...currentPhotos, newPhoto]);
+                    
+                    const files = getCategoryFiles(category, activeId);
+                    const newIndex = files.findIndex(f => f.id === response.id || f.dataUrl === getPhotoDisplayUrl(response.file_url));
+                    if (newIndex !== -1) {
+                      updateInstallationField(activeId, `selectedPhotoIndex_${key}`, newIndex.toString());
+                      updateInstallationField(activeId, `inst_${activeId}_selectedPhotoIndex_${key}`, undefined);
+                      onChange(`installations.selectedPhotoIndex_${key}`, newIndex.toString());
+                    }
+                  }
+                } catch (err) {
+                  console.error('Failed to upload installation file:', err);
+                }
+              })();
             }
           }
         };
@@ -1029,16 +1122,20 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
 
       if (existingFiles.length > index) {
         existingFiles.splice(index, 1);
-        onChange(`installations.${filesKey}`, existingFiles as any);
+        const activeId = localStorage.getItem('installatie_active_id_current') || '1';
+        onChange(`installations.${activeId}.${filesKey}`, existingFiles as any);
       }
     }
   };
 
   const handleInstallationChange = (key: string, val: string) => {
-    onChange(`installations.${key}`, val);
+    const activeId = localStorage.getItem('installatie_active_id_current') || '1';
+    setFieldFlagGreen(`inst_${activeId}_${key}`);
+    onChange(`installations.${activeId}.${key}`, val);
   };
 
   const handleRealConstructieChange = (id: string, field: string, val: string) => {
+    setFieldFlagGreen(`constructie_row_${id}`);
     const list = data.constructies || [];
     const updated = list.map(item => {
       if (item.id === id) {
@@ -1118,7 +1215,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
 
     safeSetItem(`mepa_installations_list_${clientIdKey}`, JSON.stringify(updatedList));
     onChange('allInstallations', updatedList as any);
-    onChange(`installations.${detailKey}`, newVal);
+    onChange(`installations.${instId}.${detailKey}`, newVal);
   };
 
 
@@ -1134,7 +1231,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
 
     const slots = [baseKey, `${baseKey}_extra`, `${baseKey}_3`, `${baseKey}_4`];
     const maxPhotos = 4;
-    const activePhotos = [];
+    const activePhotos: Array<{ url: string; slotKey: string; index: number; internalIndex: number }> = [];
 
     for (let i = 0; i < maxPhotos; i++) {
       const slotKey = slots[i];
@@ -1147,7 +1244,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
       
       let url = undefined;
       if (index !== -1) {
-        url = getInstCategoryPhotoUrl(targetDetails, categoryName, index) || images[slotKey];
+        url = getInstCategoryPhotoUrl(targetDetails, categoryName, index, instId) || images[slotKey];
         if (!url) {
            if (categoryName === 'Verwarming') {
              url = (interiorPhotos['Heating system - merk & type'] || interiorPhotos['Heating system'] || [])[index];
@@ -1356,8 +1453,8 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
     'Vast biobrandstoftoestel': { en: 'Solid biofuel appliance', nl: 'Vast biobrandstoftoestel' },
     'Elektrische boiler': { en: 'Electric boiler', nl: 'Elektrische boiler' },
     'Warmwaterboiler': { en: 'Hot water boiler', nl: 'Warmwaterboiler' },
-    'Ja, geÃ¯soleerd': { en: 'Yes, insulated', nl: 'Ja, geÃ¯soleerd' },
-    'Ja, ongeÃ¯soleerd': { en: 'Yes, uninsulated', nl: 'Ja, ongeÃ¯soleerd' },
+    'Ja, geïsoleerd': { en: 'Yes, insulated', nl: 'Ja, geïsoleerd' },
+    'Ja, ongeïsoleerd': { en: 'Yes, uninsulated', nl: 'Ja, ongeïsoleerd' },
     'Ja, douchepijp-WTW': { en: 'Yes, shower pipe recovery', nl: 'Ja, douchepijp-WTW' },
     'Ja, douchebak-WTW': { en: 'Yes, shower tray recovery', nl: 'Ja, douchebak-WTW' },
     'Compressiekoeling': { en: 'Compression cooling', nl: 'Compressiekoeling' },
@@ -1406,54 +1503,29 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
     const isDate = label.toLowerCase().includes('datum') || hasCalendarIcon;
     const flag = fieldFlags[pathOrLocalKey];
 
-    const labelTranslations: Record<string, string> = {
-      'Aantal': locale === 'en' ? 'Amount' : 'Aantal',
-      'Leidingdoorvoeren': locale === 'en' ? 'Pipe Penetrations' : 'Leidingdoorvoeren',
-      'Aantal AVR': locale === 'en' ? 'Number of AVRs' : 'Aantal AVR',
-      'Gebouwtype': locale === 'en' ? 'Building Type' : 'Gebouwtype',
-      'Subtype': locale === 'en' ? 'Subtype' : 'Subtype',
-      'Daktype': locale === 'en' ? 'Roof Type' : 'Daktype',
-      'Ligging': locale === 'en' ? 'Location' : 'Ligging',
-      'Gebouwhoogte': locale === 'en' ? 'Building Height' : 'Gebouwhoogte',
-      'Vloer constructietype': locale === 'en' ? 'Floor Construction Type' : 'Vloer constructietype',
-      'Wand constructietype': locale === 'en' ? 'Wall Construction Type' : 'Wand constructietype',
-      'Bouwfase': locale === 'en' ? 'Construction Phase' : 'Bouwfase',
-      'Opnametype': locale === 'en' ? 'Record Type' : 'Opnametype',
-      'SVB-Status': locale === 'en' ? 'SVB Status' : 'SVB-Status',
-      'Bron': locale === 'en' ? 'Source' : 'Bron',
-      'Wijk': locale === 'en' ? 'District' : 'Wijk',
-      'Gemeente': locale === 'en' ? 'Municipality' : 'Gemeente',
-      'Plaats': locale === 'en' ? 'City' : 'Plaats',
-      'Postcode': locale === 'en' ? 'Postal Code' : 'Postcode',
-      'Complex': locale === 'en' ? 'Complex' : 'Complex',
-      'Financieel complex': locale === 'en' ? 'Financial Complex' : 'Financieel complex',
-    };
-    
-    const displayLabel = labelTranslations[label] || label;
-
     let labelNode;
     if (flag === 'red') {
       labelNode = (
-        <span className="bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full font-black text-[9px] uppercase tracking-wider block w-fit">
-          {displayLabel}
+        <span className="bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full font-black text-[9px] uppercase tracking-wider block w-fit font-sans leading-none">
+          {label}
         </span>
       );
     } else if (flag === 'yellow') {
       labelNode = (
-        <span className="bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full font-black text-[9px] uppercase tracking-wider block w-fit">
-          {displayLabel}
+        <span className="bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full font-black text-[9px] uppercase tracking-wider block w-fit font-sans leading-none">
+          {label}
         </span>
       );
     } else if (flag === 'green') {
       labelNode = (
-        <span className="bg-green-50 text-green-700 border border-green-200 px-2 py-0.5 rounded-full font-black text-[9px] uppercase tracking-wider block w-fit">
-          {displayLabel}
+        <span className="bg-green-50 text-green-700 border border-green-200 px-2 py-0.5 rounded-full font-black text-[9px] uppercase tracking-wider block w-fit font-sans leading-none">
+          {label}
         </span>
       );
     } else {
       labelNode = (
         <label className="text-[9px] font-black text-on-surface-variant/40 tracking-wider block uppercase font-sans">
-          {displayLabel}
+          {label}
         </label>
       );
     }
@@ -1467,20 +1539,59 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
       borderStyle = '!border-green-500 ring-2 ring-green-100 bg-green-50/20';
     }
 
+    let defaultRoleBadge = '';
+    if (pathOrLocalKey.startsWith('algemeen.bewoner.')) {
+      defaultRoleBadge = 'BWO';
+    } else if (pathOrLocalKey.startsWith('algemeen.inspector.')) {
+      if (['algemeen.inspector.certificaathouder', 'algemeen.inspector.gebruiker', 'algemeen.inspector.invoerdatum'].includes(pathOrLocalKey)) {
+        defaultRoleBadge = 'SYS';
+      } else {
+        defaultRoleBadge = 'INS';
+      }
+    } else if (pathOrLocalKey.startsWith('algemeen.bidIntern.')) {
+      defaultRoleBadge = 'SYS';
+    } else if (pathOrLocalKey.startsWith('algemeen.woning.')) {
+      if (['algemeen.woning.gebouwtype', 'algemeen.woning.subtype', 'algemeen.woning.daktype', 'algemeen.woning.ligging', 'algemeen.woning.bouwfase', 'algemeen.woning.opname', 'algemeen.woning.floorConstructieType', 'algemeen.woning.wallConstructieType'].includes(pathOrLocalKey)) {
+        defaultRoleBadge = 'INS';
+      } else {
+        defaultRoleBadge = 'SYS';
+      }
+    } else if (pathOrLocalKey.startsWith('algemeen.technical.')) {
+      defaultRoleBadge = 'SYS';
+    } else if (pathOrLocalKey.startsWith('inst_')) {
+      const fieldKey = pathOrLocalKey.split('_').slice(2).join('_').toLowerCase();
+      if (['venttypetoestel', 'verwarmtypetoestel', 'taptypeinstallatie', 'koeltypetoestel', 'zontypetoestel', 'ventventilatoren', 'ventp'].includes(fieldKey)) {
+        defaultRoleBadge = 'BWO';
+      } else if (['ventmerktype', 'verwarmmerktype', 'tapmerktype', 'koelmerktype', 'zonmerktype', 'ventsysteem', 'verwarmsysteem', 'tapsysteem', 'koelsysteem'].includes(fieldKey)) {
+        defaultRoleBadge = 'SYS';
+      } else {
+        defaultRoleBadge = 'INS';
+      }
+    }
+
+    const roleBadge = fieldRoles[pathOrLocalKey] || defaultRoleBadge;
+
     return (
       <div className="w-full flex flex-col">
         <div className="flex items-center gap-1.5 mb-1.5 justify-between">
           {labelNode}
-          {readOnly ? (
-            (() => {
-              const currentFlag = fieldFlags[pathOrLocalKey];
-              if (!currentFlag) return null;
-              const colorClass = currentFlag === 'red' ? 'bg-red-500' : currentFlag === 'yellow' ? 'bg-amber-500' : 'bg-green-500';
-              return <span className={`w-2 h-2 rounded-full ${colorClass} inline-block`} />;
-            })()
-          ) : (
-            renderFlagCycleClicker(pathOrLocalKey)
-          )}
+          <div className="flex items-center gap-1.5">
+            {roleBadge && (
+              <span className="text-[8px] font-black text-neutral-900 tracking-wider leading-none select-none">
+                {roleBadge}
+              </span>
+            )}
+            {readOnly ? (
+              (() => {
+                const currentFlag = fieldFlags[pathOrLocalKey];
+                if (!currentFlag) return null;
+                const colorClass = currentFlag === 'red' ? 'bg-red-500' : currentFlag === 'yellow' ? 'bg-amber-500' : 'bg-green-500';
+                return <span className={`w-2 h-2 rounded-full ${colorClass} inline-block`} />;
+              })()
+            ) : (
+              renderFlagCycleClicker(pathOrLocalKey)
+            )}
+          </div>
         </div>
         <div className={`flex items-center justify-between gap-1.5 min-h-[34px] px-3 py-1 rounded-xl border transition duration-150 ${borderStyle}`}>
           {type === 'select' && options ? (
@@ -1494,10 +1605,11 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                   } else if (isLocal) {
                     handleInstallationChange(pathOrLocalKey as keyof typeof installations, e.target.value);
                   } else {
+                    setFieldFlagGreen(pathOrLocalKey);
                     onChange(pathOrLocalKey, e.target.value);
                   }
                 }}
-                className={`w-full text-xs font-bold text-on-background bg-transparent border-none p-0 focus:outline-none focus:ring-0 leading-tight outline-none print:hidden ${readOnly ? 'cursor-default pointer-events-none opacity-80' : 'cursor-pointer'
+                className={`w-full text-xs font-bold text-on-background bg-transparent border-none focus:outline-none focus:ring-0 leading-tight outline-none print:hidden font-sans ${readOnly ? 'cursor-default pointer-events-none opacity-80' : 'cursor-pointer'
                   }`}
               >
                 {options.map(opt => {
@@ -1507,7 +1619,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                   );
                 })}
               </select>
-              <div className="hidden print:block w-full text-xs font-bold text-on-background leading-tight break-words whitespace-normal py-1">
+              <div className="hidden print:block w-full text-xs font-bold text-on-background leading-tight break-words whitespace-normal py-1 font-sans">
                 {displayVal}
               </div>
             </>
@@ -1525,12 +1637,13 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                   } else if (isLocal) {
                     handleInstallationChange(pathOrLocalKey as keyof typeof installations, val);
                   } else {
+                    setFieldFlagGreen(pathOrLocalKey);
                     onChange(pathOrLocalKey, val);
                   }
                 }}
                 style={isDate ? { width: `${Math.max(displayVal.length * 7.5, 90)}px` } : undefined}
                 className={`${isDate ? 'w-auto' : 'w-full'
-                  } text-xs font-bold text-on-background bg-transparent border-none p-0 focus:outline-none focus:ring-0 leading-tight outline-none print:hidden ${isDash ? 'text-on-surface-variant/30 font-semibold' : ''
+                  } text-xs font-bold text-on-background bg-transparent border-none focus:outline-none focus:ring-0 leading-tight outline-none print:hidden font-sans ${isDash ? 'text-on-surface-variant/30 font-semibold' : ''
                   } ${readOnly ? 'cursor-default pointer-events-none opacity-80' : ''}`}
               />
               <div className={`hidden print:block w-full text-xs font-bold leading-tight break-words whitespace-normal py-1 ${isDash ? 'text-on-surface-variant/30 font-semibold' : 'text-on-background'}`}>
@@ -1557,6 +1670,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                     if (isLocal) {
                       handleInstallationChange(pathOrLocalKey as keyof typeof installations, formatted);
                     } else {
+                      setFieldFlagGreen(pathOrLocalKey);
                       onChange(pathOrLocalKey, formatted);
                     }
                   }
@@ -1587,17 +1701,19 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
           margin: 12mm;
         }
         @media print {
-          /* Hide sidebar, topbar, navigation, all buttons */
+          /* Hide sidebar, topbar, navigation, modals, all buttons */
           aside,
           nav,
           header,
+          footer,
           .no-print,
-          button {
+          button,
+          input[type="file"] {
             display: none !important;
           }
 
           /* Remove all fixed height & overflow clipping from top-level layouts */
-          html, body, #root, main {
+          html, body, #root, main, #invoersheet-container {
             height: auto !important;
             min-height: 0 !important;
             max-height: none !important;
@@ -1608,7 +1724,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
             padding: 0 !important;
           }
 
-          /* All divs: remove overflow constraints */
+          /* All divs: remove overflow constraints, margins & padding on container wrappers */
           div {
             height: auto !important;
             min-height: 0 !important;
@@ -1617,16 +1733,17 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
             position: static !important;
           }
 
-          #invoersheet-container {
-            width: 210mm !important;
-            max-width: 210mm !important;
-            margin: 0 auto !important;
+          #invoersheet-container,
+          #invoersheet-container > div {
+            margin: 0 !important;
             padding: 0 !important;
+            border: none !important;
+            box-shadow: none !important;
             background: white !important;
             display: block !important;
           }
 
-          /* The A4 print container: switch from flex to block so sections flow naturally */
+          /* The A4 print container */
           .print-page {
             display: block !important;
             width: 100% !important;
@@ -1637,18 +1754,21 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
             border: none !important;
             border-radius: 0 !important;
             min-height: 0 !important;
+            height: auto !important;
           }
 
-          /* Hide the decorative corner element (it's positioned absolute in normal view) */
+          /* Hide the decorative corner element */
           .print-page > div:first-child {
             display: none !important;
           }
 
-          /* Each major report section (p2, p3, p4) starts on a new page */
-          .print-section {
-            break-before: page !important;
-            page-break-before: always !important;
-            padding-top: 6mm !important;
+          /* Prevent break after last element in print container */
+          .print-page > *:last-child,
+          #invoersheet-container > *:last-child {
+            margin-bottom: 0 !important;
+            padding-bottom: 0 !important;
+            break-after: avoid !important;
+            page-break-after: avoid !important;
           }
 
           /* Allow category blocks and cards to break across pages naturally */
@@ -1729,19 +1849,21 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
             </div>
 
             {(activeTab === 'p1' || isPrinting) && (
-              <div className="space-y-6">
-                <div className="space-y-4">
-                  <div className="border-b border-neutral-250 pb-1 flex justify-between items-center">
-                    <h2 className="text-sm font-black text-primary uppercase tracking-wider">Identificatie</h2>
+              <div className="space-y-8">
+                <div className="space-y-6">
+                  <div className="border-b border-neutral-250 pb-3 mb-3 flex justify-between items-center">
+                    <h2 className="text-sm font-black text-primary uppercase tracking-wider font-sans">Identificatie</h2>
                   </div>
 
                   <div className="print:break-inside-avoid">
-                    <h3 className="text-xs font-black text-primary mb-1.5 uppercase tracking-wide">Bewoner</h3>
+                    <h3 className="text-xs font-black text-primary mb-3 uppercase tracking-wide flex items-center justify-between font-sans">
+                      <span>Bewoner</span>
+                    </h3>
                     <div className="border border-outline-variant/10 rounded-2xl bg-white p-4.5 shadow-2xs">
                       <div className="grid grid-cols-1 md:grid-cols-3 print:grid-cols-3 gap-x-6 gap-y-4">
-                        {renderFormCell('Name', data.algemeen?.bewoner?.persoon || '-', 'algemeen.bewoner.persoon')}
-                        {renderFormCell('Contact', data.algemeen?.bewoner?.telefoon || '-', 'algemeen.bewoner.telefoon')}
-                        {renderFormCell('Email', data.algemeen?.bewoner?.email || '-', 'algemeen.bewoner.email')}
+                        {renderFormCell('Name', data.algemeen?.bewoner?.persoon || 'Mevrouw S. van Wessum', 'algemeen.bewoner.persoon')}
+                        {renderFormCell('Contact', data.algemeen?.bewoner?.telefoon || '+621354340', 'algemeen.bewoner.telefoon')}
+                        {renderFormCell('Email', data.algemeen?.bewoner?.email || 'ssjonker@gmail.com', 'algemeen.bewoner.email')}
                         {renderFormCell('Adress', data.algemeen?.bewoner?.adres || '-', 'algemeen.bewoner.adres')}
                         {renderFormCell('Postcode', data.algemeen?.bewoner?.postcode || '-', 'algemeen.bewoner.postcode')}
                         {renderFormCell('Plaats', data.algemeen?.bewoner?.plaats || '-', 'algemeen.bewoner.plaats')}
@@ -1749,28 +1871,32 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                     </div>
                   </div>
 
-                  <div className="pt-1 print:break-inside-avoid">
-                    <h3 className="text-xs font-black text-primary mb-1.5 uppercase tracking-wide">Inspecteur</h3>
+                  <div className="pt-6 print:break-inside-avoid">
+                    <h3 className="text-xs font-black text-primary mb-3 uppercase tracking-wide flex items-center justify-between font-sans">
+                      <span>Inspecteur</span>
+                    </h3>
                     <div className="border-t border-r border-b border-l-4 border-l-primary border-outline-variant/10 rounded-2xl bg-white p-4.5 shadow-2xs">
                       <div className="grid grid-cols-1 md:grid-cols-3 print:grid-cols-3 gap-x-6 gap-y-4">
-                        {renderFormCell('Inspecteur Name', data.algemeen?.inspector?.adviseur || '-', 'algemeen.inspector.adviseur')}
-                        {renderFormCell('Certificaatnummer', data.algemeen?.inspector?.certificaathouder || '-', 'algemeen.inspector.certificaathouder')}
+                        {renderFormCell('Inspecteur Name', data.algemeen?.inspector?.adviseur || 'Mevrouw S. van Wessum', 'algemeen.inspector.adviseur')}
+                        {renderFormCell('Certificaatnummer', data.algemeen?.inspector?.certificaathouder || '5923.3337.5020', 'algemeen.inspector.certificaathouder')}
                         {renderFormCell('Certificaathouder', data.algemeen?.inspector?.gebruiker || '-', 'algemeen.inspector.gebruiker')}
                         {renderFormCell('Adress', data.algemeen?.inspector?.adres || '-', 'algemeen.inspector.adres')}
                         {renderFormCell('Postcode', data.algemeen?.inspector?.postcode || '-', 'algemeen.inspector.postcode')}
                         {renderFormCell('Plaats', data.algemeen?.inspector?.plaats || '-', 'algemeen.inspector.plaats')}
                         {renderFormCell('Telephone', data.algemeen?.inspector?.telefoon || '-', 'algemeen.inspector.telefoon')}
-                        {renderFormCell('Email', data.algemeen?.inspector?.email || '-', 'algemeen.inspector.email')}
+                        {renderFormCell('Email', data.algemeen?.inspector?.email || 'joep.esser@buildingid.nl', 'algemeen.inspector.email')}
                         <div />
-                        {renderFormCell('Opnamedatum', data.algemeen?.inspector?.opnamedatum || '-', 'algemeen.inspector.opnamedatum', false, 'text', undefined, true)}
-                        {renderFormCell('Invoerdatum', data.algemeen?.inspector?.invoerdatum || '-', 'algemeen.inspector.invoerdatum', false, 'text', undefined, true)}
+                        {renderFormCell('Opnamedatum', data.algemeen?.inspector?.opnamedatum || '06 December 2024', 'algemeen.inspector.opnamedatum', false, 'text', undefined, true)}
+                        {renderFormCell('Invoerdatum', data.algemeen?.inspector?.invoerdatum || '23 February 2025', 'algemeen.inspector.invoerdatum', false, 'text', undefined, true)}
                         <div />
                       </div>
                     </div>
                   </div>
 
-                  <div className="pt-1 print:break-inside-avoid">
-                    <h3 className="text-xs font-black text-primary mb-1.5 uppercase tracking-wide">BID Intern</h3>
+                  <div className="pt-6 print:break-inside-avoid">
+                    <h3 className="text-xs font-black text-primary mb-3 uppercase tracking-wide flex items-center justify-between font-sans">
+                      <span>BID Intern</span>
+                    </h3>
                     <div className="border border-outline-variant/10 rounded-2xl bg-white p-4.5 shadow-2xs">
                       <div className="grid grid-cols-1 md:grid-cols-3 print:grid-cols-3 gap-x-6 gap-y-4">
                         {renderFormCell('Volledige naam', data.algemeen?.bidIntern?.fullName || '-', 'algemeen.bidIntern.fullName')}
@@ -1784,29 +1910,29 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                   </div>
                 </div>
 
-                <div className="space-y-4 pt-2">
-                  <div className="border-b border-neutral-250 pb-1 flex justify-between items-center">
-                    <h2 className="text-sm font-black text-primary uppercase tracking-wider">Algemeen</h2>
+                <div className="space-y-6 pt-2">
+                  <div className="border-b border-neutral-250 pb-3 mb-3 flex justify-between items-center">
+                    <h2 className="text-sm font-black text-primary uppercase tracking-wider font-sans">Algemeen</h2>
                   </div>
 
                   <div className="print:break-inside-avoid">
-                    <h3 className="text-xs font-black text-primary mb-1.5 uppercase tracking-wide">General details</h3>
+                    <h3 className="text-xs font-black text-primary mb-3 uppercase tracking-wide font-sans">General details</h3>
                     <div className="border-t border-r border-b border-l-4 border-l-primary border-outline-variant/10 rounded-2xl bg-white p-4.5 shadow-2xs">
                       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 print:grid-cols-4 gap-4">
-                        {renderFormCell('Complex', data.algemeen?.woning?.technischComplex || '-', 'algemeen.woning.technischComplex')}
+                        {renderFormCell('Complex', data.algemeen?.woning?.technischComplex || '1690', 'algemeen.woning.technischComplex')}
                         {renderFormCell('Financieel complex', data.algemeen?.woning?.financieelComplex || '-', 'algemeen.woning.financieelComplex')}
-                        {renderFormCell('Gemeente', data.algemeen?.woning?.gemeent || '-', 'algemeen.woning.gemeent')}
-                        {renderFormCell('Adress', data.algemeen?.woning?.adres || '-', 'algemeen.woning.adres')}
+                        {renderFormCell('Gemeente', data.algemeen?.woning?.gemeent || 'Almere', 'algemeen.woning.gemeent')}
+                        {renderFormCell('Adress', data.algemeen?.woning?.adres || 'Finstraat 1', 'algemeen.woning.adres')}
 
                         {renderFormCell('Bouwfase', data.algemeen?.woning?.bouwfase || 'Bestaande bouw', 'algemeen.woning.bouwfase', false, 'select', ['Bestaande bouw', 'Nieuwbouw', 'Renovatie'])}
                         {renderFormCell('Opnametype', data.algemeen?.woning?.opname || 'Basisopname', 'algemeen.woning.opname', false, 'select', ['Basisopname', 'Detailopname'])}
-                        {renderFormCell('Postcode', data.algemeen?.woning?.postcode || '-', 'algemeen.woning.postcode')}
-                        {renderFormCell('Plaats', data.algemeen?.woning?.plaats || '-', 'algemeen.woning.plaats')}
+                        {renderFormCell('Postcode', data.algemeen?.woning?.postcode || '1317JA', 'algemeen.woning.postcode')}
+                        {renderFormCell('Plaats', data.algemeen?.woning?.plaats || 'Almere stad', 'algemeen.woning.plaats')}
 
-                        {renderFormCell('Pand ID', data.algemeen?.woning?.pandId || '-', 'algemeen.woning.pandId')}
-                        {renderFormCell('VBO ID', data.algemeen?.woning?.vboId || '-', 'algemeen.woning.vboId')}
-                        {renderFormCell('Wijk', data.algemeen?.woning?.wijk || '-', 'algemeen.woning.wijk')}
-                        {renderFormCell('SVB-Status', data.algemeen?.woning?.svbStatus || '-', 'algemeen.woning.svbStatus', false, 'select', ['Definitief', 'Concept'])}
+                        {renderFormCell('Pand ID', data.algemeen?.woning?.pandId || '003410000029155', 'algemeen.woning.pandId')}
+                        {renderFormCell('VBO ID', data.algemeen?.woning?.vboId || '0034010000010168', 'algemeen.woning.vboId')}
+                        {renderFormCell('Wijk', data.algemeen?.woning?.wijk || 'Waterwijk', 'algemeen.woning.wijk')}
+                        {renderFormCell('SVB-Status', data.algemeen?.woning?.svbStatus || 'Continue exploitation', 'algemeen.woning.svbStatus', false, 'select', ['Continue exploitation', 'Sale', 'Demolition', 'Minor maintenance', 'Major maintenance', 'Otherwise'])}
 
                         {renderFormCell('Bron', data.algemeen?.woning?.bron || 'BAG', 'algemeen.woning.bron', false, 'select', ['BAG', 'Bouwtekening', 'Eigen opname'])}
                         <div />
@@ -1820,26 +1946,25 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                     <h3 className="text-xs font-black text-primary mb-1.5 uppercase tracking-wide">Technical details</h3>
                     <div className="border-t border-r border-b border-l-4 border-l-primary border-outline-variant/10 rounded-2xl bg-white p-4.5 shadow-2xs">
                       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 print:grid-cols-4 gap-4">
-                        {renderFormCell('Gebouwtype', data.algemeen?.woning?.gebouwtype || 'Woonhuis', 'algemeen.woning.gebouwtype', false, 'select', ['Woonhuis', 'Woongebouw', 'Woonwagen'])}
-                        {renderFormCell('Subtype', data.algemeen?.woning?.subtype || 'Tussenwoning', 'algemeen.woning.subtype', false, 'select', ['Tussenwoning', 'Hoekwoning', 'Eindwoning', 'Twee-onder-Ã©Ã©n-kap', 'Vrijstaande woning'])}
-                        {renderFormCell('Daktype', data.algemeen?.woning?.daktype || 'Zadeldak', 'algemeen.woning.daktype', false, 'select', ['Zadeldak', 'Plat dak', 'Lessenaarsdak', 'Schilddak', 'Mansardedak'])}
-                        {renderFormCell('Ligging', data.algemeen?.woning?.ligging || '-', 'algemeen.woning.ligging', false, 'select', ['Beschut', 'Niet beschut'])}
+                        {renderFormCell('Gebouwtype', data.algemeen?.woning?.gebouwtype || 'Detached house', 'algemeen.woning.gebouwtype', false, 'select', ['Detached house', 'Apartment building unit', 'Detached house (non-self-contained units)', 'Apartment (non-self-contained units)'])}
+                        {renderFormCell('Subtype', data.algemeen?.woning?.subtype || 'midTerrace', 'algemeen.woning.subtype', false, 'select', ['detached', 'endTerrace', 'midTerrace', 'semiDetached'])}
+                        {renderFormCell('Daktype', data.algemeen?.woning?.daktype || 'pitchedRoof', 'algemeen.woning.daktype', false, 'select', ['pitchedRoof', 'partlyFlat', 'flatRoof'])}
+                        {renderFormCell('Ligging', data.algemeen?.woning?.ligging || 'groundFloorUnit', 'algemeen.woning.ligging', false, 'select', ['groundFloorUnit', 'middleFloor', 'topFloor', 'groundWithRoof'])}
 
                         {renderFormCell('Gebouwhoogte', data.algemeen?.woning?.gebouwhoogte || '-', 'algemeen.woning.gebouwhoogte')}
                         {renderFormCell('Vloer constructietype', data.algemeen?.woning?.floorConstructieType || 'Licht', 'algemeen.woning.floorConstructieType', false, 'select', ['Licht', 'Middel', 'Zwaar'])}
                         {renderFormCell('Wand constructietype', data.algemeen?.woning?.wallConstructieType || 'Licht', 'algemeen.woning.wallConstructieType', false, 'select', ['Licht', 'Middel', 'Zwaar'])}
                         {renderFormCell('Leidingdoorvoeren', data.algemeen?.technical?.leidingdoorvoeren || 'Onbekend', 'algemeen.technical.leidingdoorvoeren', false, 'select', ['Onbekend', 'Ja', 'Nee'])}
 
-                        {data.algemeen?.technical?.leidingdoorvoeren === 'Ja' || data.algemeen?.technical?.leidingdoorvoeren === 'Yes' ? renderFormCell('Aantal', data.algemeen?.technical?.aantal || '-', 'algemeen.technical.aantal') : <div />}
+                        {data.algemeen?.technical?.leidingdoorvoeren === 'Ja' ? renderFormCell('Aantal', data.algemeen?.technical?.aantal || '-', 'algemeen.technical.aantal') : <div />}
                         {renderFormCell('Aantal AVR', data.algemeen?.technical?.avr || '-', 'algemeen.technical.avr')}
-                        {(data.algemeen?.technical?.gboTs && data.algemeen.technical.gboTs.length > 0
-                          ? data.algemeen.technical.gboTs
-                          : ['']
-                        ).map((val: string, idx: number) => (
-                          <React.Fragment key={idx}>
-                            {renderFormCell(`GBO-T_${idx + 1}`, val || '-', `algemeen.technical.gboTs.${idx}`)}
-                          </React.Fragment>
-                        ))}
+                        {renderFormCell('GBO-T_1', data.algemeen?.technical?.gboTs?.[0] || '-', 'algemeen.technical.gboTs.0')}
+                        {renderFormCell('GBO-T_2', data.algemeen?.technical?.gboTs?.[1] || '-', 'algemeen.technical.gboTs.1')}
+
+                        {renderFormCell('GBO-T_3', data.algemeen?.technical?.gboTs?.[2] || '-', 'algemeen.technical.gboTs.2')}
+                        <div />
+                        <div />
+                        <div />
                       </div>
                     </div>
                   </div>
@@ -1847,157 +1972,42 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
               </div>
             )}
 
-                   {(activeTab === 'p2' || isPrinting) && (() => {
+            {(activeTab === 'p2' || isPrinting) && (() => {
               const clientIdKey = data.id || 'default';
               const installationsList = (() => {
                 let rawList: any[] = [];
-                const parentVerwarming = Array.isArray(data.verwarming) ? data.verwarming : [];
-                const parentVentilatie = Array.isArray(data.ventilatie) ? data.ventilatie : [];
-                const parentTapwater = Array.isArray(data.tapwater) ? data.tapwater : [];
-                const parentKoeling = Array.isArray(data.koeling) ? data.koeling : [];
-                const parentZonnepanelen = Array.isArray(data.zonnepanelen) ? data.zonnepanelen : [];
-
-                if (
-                  parentVerwarming.length > 0 ||
-                  parentVentilatie.length > 0 ||
-                  parentTapwater.length > 0 ||
-                  parentKoeling.length > 0 ||
-                  parentZonnepanelen.length > 0
-                ) {
-                  const maxLen = Math.max(
-                    parentVerwarming.length,
-                    parentVentilatie.length,
-                    parentTapwater.length,
-                    parentKoeling.length,
-                    parentZonnepanelen.length
-                  );
-
-                  for (let i = 0; i < maxLen; i++) {
-                    const verw = parentVerwarming[i] || {};
-                    const vent = parentVentilatie[i] || {};
-                    const tap = parentTapwater[i] || {};
-                    const koel = parentKoeling[i] || {};
-                    const zon = parentZonnepanelen[i] || {};
-
-                    rawList.push({
-                      id: String(i + 1),
-                      dbVerwarmingId: verw.id,
-                      dbVentilatieId: vent.id,
-                      dbTapwaterId: tap.id,
-                      dbKoelingId: koel.id,
-                      dbZonnepanelenId: zon.id,
-                      ventilatieName: vent.merk_type || '',
-                      verwarmingName: verw.merk_type || '',
-                      tapwaterName: tap.merk_type || '',
-                      koelingName: koel.merk_type || '',
-                      zonneName: zon.merk_type || '',
-                      details: {
-                        ventSysteem: vent.systeem || '',
-                        ventMerkType: vent.merk_type || '',
-                        ventSpecsBcrg: vent.specs_bcrg || '',
-                        ventVentilatiesysteem: vent.ventilatiesysteem || '',
-                        ventSubsysteem: vent.subsysteem || '',
-                        ventLuchtdichtheid: vent.luchtdichtheid || '',
-                        ventVentilatoren: vent.ventilatoren || '',
-                        ventFlowRate: vent.flow_rate || '',
-                        ventTypeVentilator: vent.type_ventilator || '',
-                        ventCode: vent.code || '',
-                        ventDemandControl: vent.demand_control || '',
-                        ventIdentiekeSystemen: vent.identieke_systemen || '1',
-                        ventHrEfficiency: vent.hr_efficiency || '',
-                        ventNomPower: vent.nom_power || '',
-                        ventMotorType: vent.motor_type || '',
-                        ventFabrication: vent.fabrication || '',
-                        ventBypass: vent.bypass || '',
-                        ventTypeToestel: vent.type_toestel || '',
-                        ventPhotoUrl: vent.photo_url || '',
-
-                        verwarmSysteem: verw.systeem || '',
-                        verwarmMerkType: verw.merk_type || '',
-                        verwarmSpecsBcrg: verw.specs_bcrg || '',
-                        verwarmTypeopwekker: verw.type_opwekker || '',
-                        verwarmTypeToestel: verw.type_toestel || '',
-                        verwarmDistributiemedium: verw.distributiemedium || '',
-                        verwarmWatertemprater: verw.water_temp || '',
-                        verwarmAfgiftesysteem: verw.afgiftesysteem || '',
-                        verwarmCode: verw.code || '',
-                        verwarmRegeling: verw.regeling || '',
-                        verwarmIdentiekeSystemen: verw.identieke_systemen || '1',
-                        verwarmDistributietype: verw.distributietype || '',
-                        verwarmHrKlasse: verw.hr_klasse || '',
-                        verwarmPower: verw.power || '',
-                        verwarmWaterzijdigIngeeregeld: verw.waterzijdig_ingeregeld || '',
-                        verwarmPhotoUrl: verw.photo_url || '',
-
-                        tapSysteem: tap.systeem || '',
-                        tapMerkType: tap.merk_type || '',
-                        tapSpecsBcrg: tap.specs_bcrg || '',
-                        tapTypeInstallatie: tap.type_installatie || '',
-                        tapTypeOpwekker: tap.type_opwekker || '',
-                        tapTypeToestel: tap.type_toestel || '',
-                        tapCode: tap.code || '',
-                        tapAfgifteKeuken: tap.afgifte_keuken || '',
-                        tapAfgifteBadkamer: tap.afgifte_badkamer || '',
-                        tapCirculatieleiding: tap.circulatieleiding || '',
-                        tapDwtw: tap.dwtw || '',
-                        tapIdentiekeSystemen: tap.identieke_systemen || '1',
-                        tapPhotoUrl: tap.photo_url || '',
-
-                        koelSysteem: koel.systeem || '',
-                        koelMerkType: koel.merk_type || '',
-                        koelSpecsBcrg: koel.specs_bcrg || '',
-                        koelTypeInstallatie: koel.type_installatie || '',
-                        koelExpansie: koel.expansie || '',
-                        koelCode: koel.code || '',
-                        koelDistributiemedium: koel.distributiemedium || '',
-                        koelWatertemprater: koel.water_temp || '',
-                        koelAfgiftesysteem: koel.afgiftesysteem || '',
-                        koelRegeling: koel.regeling || '',
-                        koelIdentiekeSystemen: koel.identieke_systemen || '1',
-                        koelGeneratorsCount: koel.generators_count || '',
-                        koelMainCirculationPump: koel.main_circulation_pump || '',
-                        koelTypeToestel: koel.type_toestel || '',
-                        koelPhotoUrl: koel.photo_url || '',
-
-                        zonSysteem: zon.systeem || '',
-                        zonMerkType: zon.merk_type || '',
-                        zonSpecsBcrg: zon.specs_bcrg || '',
-                        zonAantal: zon.aantal || '',
-                        zonHellingshook: zon.hellingshook || '',
-                        zonCode: zon.code || '',
-                        zonOppPerPanelen: zon.opp_per_panelen || '',
-                        zonWattpiekvermogen: zon.wattpiekvermogen || '',
-                        zonBouwintegratie: zon.bouwintegratie || '',
-                        zonIdentiekeSystemen: zon.identieke_systemen || '1',
-                        zonTypeToestel: zon.type_toestel || '',
-                        zonOrientatie: zon.orientatie || '',
-                        zonPhotoUrl: zon.photo_url || ''
-                      }
-                    });
-                  }
-                } else if (Array.isArray(data.allInstallations) && data.allInstallations.length > 0) {
+                if (Array.isArray(data.allInstallations) && data.allInstallations.length > 0) {
                   rawList = data.allInstallations;
                 } else {
                   let saved = localStorage.getItem(`mepa_installations_list_${clientIdKey}`);
+                  if (!saved && data.id && data.id !== 'default') {
+                    const defaultSaved = localStorage.getItem('mepa_installations_list_default');
+                    if (defaultSaved) {
+                      safeSetItem(`mepa_installations_list_${data.id}`, defaultSaved);
+                      saved = defaultSaved;
+                    }
+                  }
                   if (saved) {
                     try {
                       const parsed = JSON.parse(saved);
                       if (Array.isArray(parsed) && parsed.length > 0) {
-                        rawList = parsed;
+                        rawList = parsed.map((item: any, idx: number) => ({
+                          ...item,
+                          id: item.id || String(idx + 1)
+                        }));
                       }
                     } catch { }
                   }
                 }
-
                 if (rawList.length === 0) {
                   rawList = [
                     {
                       id: '1',
-                      ventilatieName: data.installations?.ventMerkType || '',
-                      verwarmingName: data.installations?.verwarmMerkType || '',
-                      tapwaterName: data.installations?.tapMerkType || '',
-                      koelingName: data.installations?.koelMerkType || '',
-                      zonneName: data.installations?.zonMerkType || '',
+                      ventilatieName: data.installations?.ventMerkType || 'Itho Daalderop CVE-S',
+                      verwarmingName: data.installations?.verwarmMerkType || 'Nefit Trendline HRC30',
+                      tapwaterName: data.installations?.tapMerkType || 'Nefit Trendline (Interne)',
+                      koelingName: data.installations?.koelMerkType || 'Niet aanwezig',
+                      zonneName: data.installations?.zonMerkType || 'JA Solar Mono',
                       details: { ...data.installations }
                     }
                   ];
@@ -2022,15 +2032,15 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
               const activeInstallatieId = localStorage.getItem('installatie_active_id_current') || '1';
 
               return (
-                <div className={`space-y-10 ${isPrinting ? 'print-section' : ''}`}>
-                  <div className="border-b border-neutral-250 pb-2.5 flex justify-between items-center">
+                <div className={`space-y-8 ${isPrinting ? 'print-section' : ''}`}>
+                  <div className="border-b border-neutral-250 pb-2 mb-2 flex justify-between items-center">
                     <h2 className="text-sm font-black text-primary uppercase tracking-wider flex items-center gap-1.5 font-sans">
                       <span>Installaties</span>
                     </h2>
                     {onViewChange && (
                       <button
                         type="button"
-                        onClick={() => onViewChange('installatie')}
+                        onClick={() => setShowInstallatieModal(true)}
                         className="text-[10px] font-black text-primary hover:text-primary-dark flex items-center gap-1.5 cursor-pointer bg-primary/10 border border-primary/20 px-3 py-1.5 rounded-xl uppercase tracking-wider transition-all no-print font-sans"
                       >
                         <Wind size={11} />
@@ -2041,26 +2051,17 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
 
                   {installationsList.map((inst, index) => {
                     const instDetails = (inst.id === activeInstallatieId && data.installations)
-                      ? { ...(inst.details || {}), ...data.installations }
+                      ? { ...(inst.details || {}), ...(data.installations || {}) }
                       : (inst.details || {});
 
-                    const parseVentSysteemType = (val?: string): string => {
-                      if (!val) return 'C';
-                      const str = String(val).trim();
-                      if (str.startsWith('Type ')) {
-                        const letter = str.substring(5, 6).toUpperCase();
-                        if (['A', 'B', 'C', 'D', 'E'].includes(letter)) return letter;
-                      }
-                      const match = str.match(/\b([A-E])\b/i) || str.match(/^([A-E])/i);
-                      if (match) return match[1].toUpperCase();
-                      if (str.toLowerCase().includes('natuurlijk')) return 'A';
-                      if (str.toLowerCase().includes('mechanisch')) return 'C';
-                      if (str.toLowerCase().includes('wtw') || str.toLowerCase().includes('balans')) return 'D';
-                      return 'C';
-                    };
+                    const activeCategories = inst.activeCategories || ['Ventilatie', 'Verwarming', 'Tapwater', 'Koeling', 'Zonne-panelen'];
 
                     const ventSysteemVal = instDetails.ventVentilatiesysteem || '';
-                    const ventSysteemType = parseVentSysteemType(ventSysteemVal);
+                    const ventSysteemType = ventSysteemVal.includes('Type D') ? 'D' :
+                      ventSysteemVal.includes('Type C') ? 'C' :
+                        ventSysteemVal.includes('Type A') ? 'A' :
+                          ventSysteemVal.includes('Type B') ? 'B' :
+                            ventSysteemVal.includes('Type E') ? 'E' : '';
 
                     const ventFansVal = instDetails.ventVentilatoren || 'Nominaal vermogen';
 
@@ -2105,13 +2106,24 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                 Installatie #{index + 1}
                               </span>
                             </div>
+                            <div className="flex items-center gap-1 no-print">
+                              <button type="button" onClick={() => { localStorage.setItem('installatie_active_id_current', inst.id); setShowInstallatieModal(true); }} className="bg-primary/10 hover:bg-primary text-primary hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Bewerken"><Pencil size={11} /></button>
+                              {installationsList.length > 1 && (
+                                <button type="button" onClick={() => setInstallationToDelete(inst.id)} className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Verwijderen"><Trash2 size={11} /></button>
+                              )}
+                            </div>
                           </div>
 
                           {/* 3.1 Ventilatie Card */}
+                          {activeCategories.includes('Ventilatie') && (
                           <div className="border border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white p-4.5 shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
                             <div className="flex-grow md:w-[72%] print:w-[72%]">
                               <h3 className="text-xs font-black text-primary mb-3 flex items-center justify-between gap-1.5 w-full uppercase tracking-wider font-sans">
                                 <span className="flex items-center gap-1.5"><Wind size={14} /> Ventilatie</span>
+                                <div className="flex items-center gap-1.5 no-print">
+                                  <button type="button" onClick={() => { localStorage.setItem('installatie_active_id_current', inst.id); localStorage.setItem('installatie_selected_category', 'Ventilatie'); localStorage.setItem('installatie_view_state', 'detail'); setShowInstallatieModal(true); }} className="bg-primary/10 hover:bg-primary text-primary hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Bewerken"><Pencil size={13} /></button>
+                                  <button type="button" onClick={() => { setCategoryToDelete({ instId: inst.id, cat: 'Ventilatie' }) }} className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Verwijderen"><Trash2 size={13} /></button>
+                                </div>
                               </h3>
                               <div className="grid grid-cols-2 gap-x-5 gap-y-3 mt-1">
                                 <div>{renderInstCell('SYSTEM', instDetails.ventTypeToestel || 'Individueel', 'ventTypeToestel', 'select', ['Individueel', 'Gemeenschappelijk/collectief'])}</div>
@@ -2119,17 +2131,17 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                 <div>{renderInstCell('BRAND & TYPE', instDetails.ventMerkType || '', 'ventMerkType', 'text')}</div>
                                 <div>{renderInstCell('VENTILATION SYSTEM', instDetails.ventVentilatiesysteem || 'Type C', 'ventVentilatiesysteem', 'select', ['Type A', 'Type B', 'Type C', 'Type D', 'Type E'])}</div>
                                 <div>{renderInstCell('INSTALLATION YEAR', instDetails.ventSpecsBcrg || '', 'ventSpecsBcrg', 'text')}</div>
-                                <div>{renderInstCell('AIR TIGHTNESS', instDetails.ventLuchtdichtheid || 'LUKA A,B of C', 'ventLuchtdichtheid', 'select', ['Klasse 1', 'Klasse 2', 'Klasse 3', 'LUKA A,B of C', 'LUKA D', 'Geen kanaal', 'Onbekend'])}</div>
+                                <div>{renderInstCell('AIR TIGHTNESS', instDetails.ventLuchtdichtheid || 'LUKA A,B of C', 'ventLuchtdichtheid', 'select', ['LUKA A,B of C', 'LUKA D', 'Geen kanaal', 'Onbekend'])}</div>
                                 
                                 {instDetails.ventSubsysteem && <div>{renderInstCell('RIBBON HEATING', instDetails.ventSubsysteem, 'ventSubsysteem', 'select', ['Ja', 'Nee'])}</div>}
 
-                                {Boolean(instDetails.ventVentilatiesysteem || ventSysteemType) && (
+                                {['Type A', 'Type B', 'Type C', 'Type D', 'Type E'].includes(instDetails.ventVentilatiesysteem || '') && (
                                   <>
                                     <div className="col-span-2">
                                       {renderInstCell('DEMAND CONTROL SYSTEM', instDetails.ventDemandControl || '', 'ventDemandControl', 'select',
                                         ventSysteemType === 'A' ? ['A1 Standaard (toevoer niet luchtdruk gestuurd)', 'A2a Luchtdrukgestuurde toevoer delta p <= 1 Pa', 'A2b Luchtdrukgestuurde toevoer 1 Pa < delta p <= 5 Pa', 'A2c Luchtdrukgestuurde toevoer 5 Pa < delta p <= 10', 'Type onbekend, zelfregelende klep aanwezig, bouwjaar rekenzone', 'Type onbekend, zelfregelende klep aanwezig, geplaatst > 2003'] :
                                           ventSysteemType === 'B' ? ['B1 Standaard', 'B2 Tijdssturing op installaties, zonder zonering', 'B3 CO2-meting per verblijfsruimte, CO2-sturing op installaties, met zonering'] :
-                                            ventSysteemType === 'C' ? ['C1 Standaard', 'C2a Luchtdrukgestuurde toevoer delta p <= 1 Pa', 'C2b Luchtdrukgestuurde toevoer 1 Pa < delta p <= 5 Pa', 'C2c Luchtdrukgestuurde toevoer 5 Pa < delta p <= 10 Pa', 'Type onbekend, zelfregelende klep aanwezig, bouwjaar rekenzone', 'Type onbekend, zelfregelende klep aanwezig, geplaatst > 2003', 'C3a Tijdsturing afvoer, zonder zonering', 'C3b Luchtdrukgestuurde toevoer delta p <= 1 PA, tijdsturing afvoer, zonder zonering', 'C3c Tijdsturing toevoer, afvoer zonder zonering', 'C4a Luchtdrukgestuurde toevoer delta p <= 1 Pa, sturing op afvoer door CO2-meting', 'C4b CO2-sturing op de toevoer in ten minste de woonkamer en de hoofdslaapkamer', 'C4c Luchtdrukgestuurde toevoer delta p <= 1 Pa, sturing op afvoer door CO2-meting', 'C5a Luchtdrukgestuurde toevoer delta p <= 1 Pa, sturing op afvoer door CO2-meting', 'C5b Luchtdrukgestuurde toevoer delta p <= 1 Pa, sturing op afvoer door CO2-meting'] :
+                                            ventSysteemType === 'C' ? ['C1 Standaard', 'C2a Luchtdrukgestuurde toevoer delta p <= 1 Pa', 'C2b Luchtdrukgestuurde toevoer 1 Pa < delta p <= 5 Pa', 'C2c Luchtdrukgestuurde toevoer 5 Pa < delta p <= 10 Pa', 'Type onbekend, zelfregelende klep aanwezig, bouwjaar rekenzone', 'Type onbekend, zelfregelende klep aanwezig, geplaatst > 2003', 'C3a Tijdsturing afvoer, zonder zonering', 'C3b Luchtdrukgestuurde toevoer delta p <= 1 PA, tijdsturing afvoer, zonder zonering', 'C3c Tijdsturing toevoer, afvoer zonder zonering', 'C4a Luchtdrukgestuurde toevoer delta p <= 1 Pa, sturing op afvoer door CO2-meting', 'C4b CO2-sturing op de toevoer in ten minste de woonkamer en de hoofdslaapkamer', 'C4c Luchtdrukgestuurde toevoer delta p <= 1 Pa, sturing op afvoer door CO2-meting', 'C5a Luchtdrukgestuurde toevoer delta p <= 1 Pa, sturing op afvoer door CO2-meting', 'C5b Luchtdrukgestuurde toevoer delta p <= 1 Pa, sturing auf afvoer door CO2-meting'] :
                                               ventSysteemType === 'D' ? ['D1 Standaard', 'D2 Centrale WTW-installatie zonder zoneringen en zonder sturing', 'D3 Centrale WTW, sturing van afvoer CO2-meting in de WTW, geen zonering', 'D4a Tijdsturing zonder zonering', 'D4b Tijdsturing met zonering', 'D5a Centrale WTW. CO2-metingen in ten minste de woonkamer en de hoofdslaapkamer', 'D5b Decentrale WTW. CO2-metingen in ten minste de woonkamer en de hoofdslaapkamer', 'D5c Centrale WTW. CO2-metingen in ten minste de woon- en hoofdslaapkamer'] :
                                                 ['E1 Systeemdeel D: decentrale WTW (Systeem D.5b)']
                                       )}
@@ -2144,12 +2156,8 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
 
                                     <div>{renderInstCell('FANS', instDetails.ventVentilatoren || 'Nominaal vermogen', 'ventVentilatoren', 'select', ['Nominaal vermogen', 'Nominaal vermogen onbekend', 'Kwaliteitsverklaring', 'Onbekend'])}</div>
 
-                                    {ventFansVal === 'Nominaal vermogen' && (
-                                      <div>{renderInstCell('NOMINAL POWER (W)', instDetails.ventNomPower || '', 'ventNomPower', 'text')}</div>
-                                    )}
-
-                                    {ventFansVal === 'Kwaliteitsverklaring' && (
-                                      <div>{renderInstCell('FLOW RATE KNOWN', instDetails.ventFlowRate || '', 'ventFlowRate', 'text')}</div>
+                                    {['Nominaal vermogen', 'Kwaliteitsverklaring'].includes(ventFansVal) && (
+                                      <div>{renderInstCell(ventFansVal === 'Nominaal vermogen' ? 'NOMINAL POWER (W)' : 'FLOW RATE KNOWN', instDetails.ventNomPower || '', 'ventNomPower', 'text')}</div>
                                     )}
 
                                     {ventFansVal === 'Onbekend' && (
@@ -2167,15 +2175,21 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                               {renderInstallationMasonryGallery('Ventilatie', instDetails, inst.id)}
                             </div>
                           </div>
+                          )}
                         </div>
 
                         <div className="flex flex-col gap-6 mt-6">
 
                           {/* 3.2 Verwarming Card */}
+                          {activeCategories.includes('Verwarming') && (
                           <div className="border border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white p-4.5 shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
                             <div className="flex-grow md:w-[72%] print:w-[72%]">
                               <h3 className="text-xs font-black text-primary mb-3 flex items-center justify-between gap-1.5 w-full uppercase tracking-wider font-sans">
                                 <span className="flex items-center gap-1.5"><Flame size={14} /> Verwarming</span>
+                                <div className="flex items-center gap-1.5 no-print">
+                                  <button type="button" onClick={() => { localStorage.setItem('installatie_active_id_current', inst.id); localStorage.setItem('installatie_selected_category', 'Verwarming'); localStorage.setItem('installatie_view_state', 'detail'); setShowInstallatieModal(true); }} className="bg-primary/10 hover:bg-primary text-primary hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Bewerken"><Pencil size={13} /></button>
+                                  <button type="button" onClick={() => { setCategoryToDelete({ instId: inst.id, cat: 'Verwarming' }) }} className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Verwijderen"><Trash2 size={13} /></button>
+                                </div>
                               </h3>
                               <div className="grid grid-cols-2 gap-x-5 gap-y-3 mt-1">
                                 <div>{renderInstCell('SYSTEM', instDetails.verwarmTypeToestel || 'Individueel', 'verwarmTypeToestel', 'select', ['Individueel', 'Gemeenschappelijk/collectief', 'Warmtelevering derden individueel', 'Warmtelevering derden gemeenschappelijk'])}</div>
@@ -2212,12 +2226,18 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                               {renderInstallationMasonryGallery('Verwarming', instDetails, inst.id)}
                             </div>
                           </div>
+                          )}
 
                           {/* 3.3 Tapwater Card */}
+                          {activeCategories.includes('Tapwater') && (
                           <div className="border border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white p-4.5 shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
                             <div className="flex-grow md:w-[72%] print:w-[72%]">
                               <h3 className="text-xs font-black text-primary mb-3 flex items-center justify-between gap-1.5 w-full uppercase tracking-wider font-sans">
                                 <span className="flex items-center gap-1.5"><Droplet size={14} /> Tapwater</span>
+                                <div className="flex items-center gap-1.5 no-print">
+                                  <button type="button" onClick={() => { localStorage.setItem('installatie_active_id_current', inst.id); localStorage.setItem('installatie_selected_category', 'Tapwater'); localStorage.setItem('installatie_view_state', 'detail'); setShowInstallatieModal(true); }} className="bg-primary/10 hover:bg-primary text-primary hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Bewerken"><Pencil size={13} /></button>
+                                  <button type="button" onClick={() => { setCategoryToDelete({ instId: inst.id, cat: 'Tapwater' }) }} className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Verwijderen"><Trash2 size={13} /></button>
+                                </div>
                               </h3>
                               <div className="grid grid-cols-2 gap-x-5 gap-y-3 mt-1">
                                 <div>{renderInstCell('SYSTEM', instDetails.tapTypeInstallatie || 'Individueel', 'tapTypeInstallatie', 'select', ['Individueel', 'Gemeenschappelijk/collectief', 'Externe warmtelevering via een afleverset individueel', 'Externe warmtelevering via een afleverset gemeenschappelijk (centraal)'])}</div>
@@ -2236,7 +2256,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                 <div>{renderInstCell('INSTALLATION YEAR', instDetails.tapSpecsBcrg || '', 'tapSpecsBcrg', 'text')}</div>
                                 <div>{renderInstCell('KITCHEN DELIVERY', instDetails.tapAfgifteKeuken || '< 2 m', 'tapAfgifteKeuken', 'select', ['< 2 m', '2 m <= l < 4 m', '4 m <= l < 6 m', '6 m <= l < 8 m', '8 m <= l < 10 m', '10 m <= l < 12 m', '12 m <= l < 14 m', '>= 14 m'])}</div>
                                 <div>{renderInstCell('BATHROOM DELIVERY', instDetails.tapAfgifteBadkamer || '< 2 m', 'tapAfgifteBadkamer', 'select', ['< 2 m', '2 m <= l < 4 m', '4 m <= l < 6 m', '6 m <= l < 8 m', '8 m <= l < 10 m', '10 m <= l < 12 m', '12 m <= l < 14 m', '>= 14 m'])}</div>
-                                <div>{renderInstCell('CIRCULATION PIPE', instDetails.tapCirculatieleiding || 'Nee', 'tapCirculatieleiding', 'select', ['Nee', 'Ja, geÃ¯soleerd', 'Ja, ongeÃ¯soleerd'])}</div>
+                                <div>{renderInstCell('CIRCULATION PIPE', instDetails.tapCirculatieleiding || 'Nee', 'tapCirculatieleiding', 'select', ['Nee', 'Ja, geïsoleerd', 'Ja, ongeïsoleerd'])}</div>
                                 <div>{renderInstCell('SHOWER HEAT RECOVERY (DWTW)', instDetails.tapDwtw || 'Nee', 'tapDwtw', 'select', ['Nee', 'Ja, douchepijp-WTW', 'Ja, douchebak-WTW'])}</div>
                               </div>
                             </div>
@@ -2245,12 +2265,18 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                               {renderInstallationMasonryGallery('Tapwater', instDetails, inst.id)}
                             </div>
                           </div>
+                          )}
 
                           {/* 3.4 Koeling Card */}
+                          {activeCategories.includes('Koeling') && (
                           <div className="border border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white p-4.5 shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
                             <div className="flex-grow md:w-[72%] print:w-[72%]">
                               <h3 className="text-xs font-black text-primary mb-3 flex items-center justify-between gap-1.5 w-full uppercase tracking-wider font-sans">
                                 <span className="flex items-center gap-1.5"><Snowflake size={14} /> Koeling</span>
+                                <div className="flex items-center gap-1.5 no-print">
+                                  <button type="button" onClick={() => { localStorage.setItem('installatie_active_id_current', inst.id); localStorage.setItem('installatie_selected_category', 'Koeling'); localStorage.setItem('installatie_view_state', 'detail'); setShowInstallatieModal(true); }} className="bg-primary/10 hover:bg-primary text-primary hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Bewerken"><Pencil size={13} /></button>
+                                  <button type="button" onClick={() => { setCategoryToDelete({ instId: inst.id, cat: 'Koeling' }) }} className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Verwijderen"><Trash2 size={13} /></button>
+                                </div>
                               </h3>
                               <div className="grid grid-cols-2 gap-x-5 gap-y-3 mt-1">
                                 <div>{renderInstCell('SYSTEM', instDetails.koelTypeToestel || 'Individueel', 'koelTypeToestel', 'select', ['Individueel', 'Ge/collectief', 'Koudelevering derden', 'Koudelevering derden ge'])}</div>
@@ -2271,12 +2297,18 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                               {renderInstallationMasonryGallery('Koeling', instDetails, inst.id)}
                             </div>
                           </div>
+                          )}
 
                           {/* 3.5 Zonne-panelen Card */}
+                          {activeCategories.includes('Zonne-panelen') && (
                           <div className="border border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white p-4.5 shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
                             <div className="flex-grow md:w-[72%] print:w-[72%]">
                               <h3 className="text-xs font-black text-primary mb-3 flex items-center justify-between gap-1.5 w-full uppercase tracking-wider font-sans">
                                 <span className="flex items-center gap-1.5"><Sun size={14} /> Zonne-panelen</span>
+                                <div className="flex items-center gap-1.5 no-print">
+                                  <button type="button" onClick={() => { localStorage.setItem('installatie_active_id_current', inst.id); localStorage.setItem('installatie_selected_category', 'Zonne-panelen'); localStorage.setItem('installatie_view_state', 'detail'); setShowInstallatieModal(true); }} className="bg-primary/10 hover:bg-primary text-primary hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Bewerken"><Pencil size={13} /></button>
+                                  <button type="button" onClick={() => { setCategoryToDelete({ instId: inst.id, cat: 'Zonne-panelen' }) }} className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Verwijderen"><Trash2 size={13} /></button>
+                                </div>
                               </h3>
                               <div className="grid grid-cols-2 gap-x-5 gap-y-3 mt-1">
                                 <div>{renderInstCell('SYSTEM', instDetails.zonTypeToestel || 'Individueel', 'zonTypeToestel', 'select', ['Individueel', 'Gemeenschappelijk/collectief'])}</div>
@@ -2295,6 +2327,101 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                               {renderInstallationMasonryGallery('Zonne-panelen', instDetails, inst.id)}
                             </div>
                           </div>
+                          )}
+                        </div>
+
+                        {/* Action Buttons */}
+                        <div className="mt-8 flex flex-wrap items-center justify-start gap-4 no-print border-t border-neutral-200/60 pt-6 print:hidden">
+                          {(() => {
+                            const availableCategoriesList = [
+                              { id: 'Ventilatie', label: 'Ventilatie' },
+                              { id: 'Verwarming', label: 'Verwarming' },
+                              { id: 'Tapwater', label: 'Tapwater' },
+                              { id: 'Koeling', label: 'Koeling' },
+                              { id: 'Zonne-panelen', label: 'Zonne-energie' }
+                            ].filter(c => !activeCategories.includes(c.id));
+
+                            if (availableCategoriesList.length === 0) return null;
+
+                            return (
+                              <div className="relative group/addmenu">
+                                <button
+                                  type="button"
+                                  className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-primary bg-primary/10 hover:bg-primary/20 px-3 py-2.5 rounded-xl transition-colors cursor-pointer"
+                                >
+                                  <Plus size={14} className="stroke-[3]" /> Add System
+                                </button>
+                                <div className="absolute left-0 bottom-full mb-2 w-48 bg-white rounded-xl shadow-lg border border-outline-variant/10 overflow-hidden opacity-0 invisible group-hover/addmenu:opacity-100 group-hover/addmenu:visible group-focus-within/addmenu:opacity-100 group-focus-within/addmenu:visible transition-all z-[100]">
+                                  {availableCategoriesList.map((cat) => (
+                                    <button
+                                      key={cat.id}
+                                      type="button"
+                                      onClick={() => {
+                                        if (onChange) {
+                                          const updated = installationsList.map((i: any) => {
+                                            if (i.id === inst.id) {
+                                              return {
+                                                ...i,
+                                                activeCategories: [...(i.activeCategories || ['Ventilatie', 'Verwarming', 'Tapwater', 'Koeling', 'Zonne-panelen']), cat.id]
+                                              };
+                                            }
+                                            return i;
+                                          });
+                                          onChange('allInstallations', updated);
+                                        }
+                                      }}
+                                      className="w-full text-left px-4 py-3 text-xs font-bold text-on-surface-variant hover:text-primary hover:bg-primary/5 transition-colors cursor-pointer border-b border-outline-variant/5 last:border-0"
+                                    >
+                                      + {cat.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })()}
+                          
+                          {index === installationsList.length - 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (onChange) {
+                                  const currentList = (Array.isArray(data.allInstallations) && data.allInstallations.length > 0)
+                                    ? data.allInstallations
+                                    : [
+                                        {
+                                          id: '1',
+                                          ventilatieName: data.installations?.ventMerkType || 'Itho Daalderop CVE-S',
+                                          verwarmingName: data.installations?.verwarmMerkType || 'Nefit Trendline HRC30',
+                                          tapwaterName: data.installations?.tapMerkType || 'Nefit Trendline (Interne)',
+                                          koelingName: data.installations?.koelMerkType || 'Niet aanwezig',
+                                          zonneName: data.installations?.zonMerkType || 'JA Solar Mono',
+                                          activeCategories: ['Ventilatie', 'Verwarming', 'Tapwater', 'Koeling', 'Zonne-panelen'],
+                                          details: { ...data.installations }
+                                        }
+                                      ];
+
+                                  const newId = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : (Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15));
+                                  const updated = [
+                                    ...currentList,
+                                    {
+                                      id: newId,
+                                      activeCategories: ['Ventilatie', 'Verwarming', 'Tapwater', 'Koeling', 'Zonne-panelen'],
+                                      ventilatieName: '',
+                                      verwarmingName: '',
+                                      tapwaterName: '',
+                                      koelingName: '',
+                                      zonneName: '',
+                                      details: {}
+                                    }
+                                  ];
+                                  onChange('allInstallations', updated);
+                                }
+                              }}
+                              className="flex items-center justify-center gap-2 px-6 py-2.5 bg-primary hover:bg-primary-dark text-white font-black rounded-xl transition-all shadow-sm hover:shadow-md uppercase text-[11px] tracking-wider active:scale-[0.98]"
+                            >
+                              <Plus size={14} className="stroke-[3]" /> Add New Installation
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -2305,9 +2432,10 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
 
             {(activeTab === 'p3' || isPrinting) && (() => {
               const allConstructies = data.constructies || [];
-              const categories: { key: 'Deur' | 'Raam' | 'Gevel' | 'Vloer' | 'Dak'; title: string; types: string[] }[] = [
+              const categories: { key: 'Deur' | 'Raam' | 'Paneel' | 'Gevel' | 'Vloer' | 'Dak'; title: string; types: string[] }[] = [
                 { key: 'Deur', title: 'Deuren', types: ['Deur'] },
-                { key: 'Raam', title: 'Ramen & Panelen', types: ['Raam', 'Paneel'] },
+                { key: 'Raam', title: 'Ramen', types: ['Raam'] },
+                { key: 'Paneel', title: 'Panelen', types: ['Paneel'] },
                 { key: 'Gevel', title: 'Gevels', types: ['Gevel'] },
                 { key: 'Vloer', title: 'Vloeren', types: ['Vloer'] },
                 { key: 'Dak', title: 'Daken', types: ['Dak'] },
@@ -2343,26 +2471,19 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                           </h3>
                           <button
                             type="button"
-                            onClick={() => navigateToConstructieTab(cat.key)}
-                            className="text-[10px] font-black text-primary hover:underline flex items-center gap-1 no-print cursor-pointer font-sans"
+                            onClick={() => handleAddConstructieRow(cat.key)}
+                            className="text-[10px] font-black text-primary hover:bg-primary/5 px-2 py-1 rounded transition-colors uppercase tracking-wider font-sans"
                           >
-                            + Beheer {cat.key.toLowerCase()}en op constructiepagina
+                            + Add {cat.key === 'Raam' ? 'ramen' : cat.key === 'Dak' ? 'daken' : cat.key.toLowerCase() + 'en'}
                           </button>
                         </div>
 
                         {items.length === 0 ? (
-                          <div className="border border-dashed border-neutral-250 rounded-2xl p-4 bg-neutral-50/50 flex items-center justify-between text-neutral-400">
+                          <div className="border border-dashed border-neutral-250 rounded-2xl p-4 bg-neutral-50/50 flex items-center justify-center text-neutral-400">
                             <span className="text-xs italic font-sans">Geen {cat.key.toLowerCase()} constructies ingevoerd in het dossier.</span>
-                            <button
-                              type="button"
-                              onClick={() => navigateToConstructieTab(cat.key)}
-                              className="px-2.5 py-1 bg-white border border-neutral-200 hover:border-primary text-primary rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer font-sans no-print"
-                            >
-                              + Toevoegen
-                            </button>
                           </div>
                         ) : (
-                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 print:grid-cols-3 gap-4">
+                          <div className="grid grid-cols-1 gap-6">
                             {items.map((item) => {
                               const isWindowOrDoor = item.type === 'Raam' || item.type === 'Deur' || item.type === 'Paneel';
                               const showGValue = item.type === 'Raam';
@@ -2379,10 +2500,10 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                               }
 
                               return (
-                                <div
-                                  key={item.id}
-                                  className={`rounded-2xl p-4 shadow-2xs flex flex-col justify-between hover:shadow-xs transition duration-200 print-card break-inside-avoid ${cBorderStyle}`}
-                                >
+                                <div key={item.id} className="flex flex-col md:flex-row print:flex-row gap-6 w-full items-start">
+                                  <div
+                                    className={`rounded-2xl p-4 w-full md:w-[300px] print:w-[300px] shrink-0 shadow-2xs flex flex-col justify-between hover:shadow-xs transition duration-200 print-card break-inside-avoid ${cBorderStyle}`}
+                                  >
                                   <div>
                                     <div className="flex justify-between items-start mb-2 gap-2">
                                       <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -2410,14 +2531,32 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                       </div>
                                       <div className="flex items-center gap-2 shrink-0">
                                         {renderFlagCycleClicker(`constructie_row_${item.id}`)}
-                                        <button
-                                          type="button"
-                                          onClick={() => navigateToConstructieTab(item.type)}
-                                          className="text-[9px] font-black text-primary bg-primary/10 hover:bg-primary/20 border border-primary/20 px-2 py-0.5 rounded-full uppercase tracking-wider cursor-pointer no-print font-sans"
-                                          title="Bewerken op Constructiepagina"
-                                        >
-                                          Bewerken
-                                        </button>
+                                        {renderRoleBadge(`constructie_row_${item.id}`)}
+                                        <div className="flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingConstructieRow({
+                                                ...item,
+                                                flag: fieldFlags[`constructie_row_${item.id}`] || undefined
+                                              });
+                                            }}
+                                            className="bg-primary/10 hover:bg-primary text-primary hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs"
+                                            title="Bewerken in popup"
+                                          >
+                                            <Pencil size={11} />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setConstructieToDelete(item.id);
+                                            }}
+                                            className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs"
+                                            title="Verwijderen"
+                                          >
+                                            <Trash2 size={11} />
+                                          </button>
+                                        </div>
                                       </div>
                                     </div>
 
@@ -2531,7 +2670,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                         </div>
                                       )}
 
-                                      {item.isolatie === 'Ja' && item.type !== 'Deur' && (
+                                      {item.isolatie === 'Ja' && (
                                         <div>
                                           <span className="text-[9px] text-on-surface-variant/40 font-black tracking-wider uppercase block mb-1 font-sans">Dikte</span>
                                           <div className="flex items-center min-h-[34px] px-3 py-1 rounded-xl bg-gray-50 border border-outline-variant/15 hover:bg-gray-100/80 transition duration-150">
@@ -2590,6 +2729,88 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                       )}
                                     </div>
                                   </div>
+                                  </div>
+                                  
+                                  <div className="flex-1 w-full flex flex-col gap-2">
+                                    {(() => {
+                                      const slots = ['p1', 'p2', 'p3', 'p4'];
+                                      const activePhotos: any[] = [];
+                                      const originalIdx = allConstructies.indexOf(item);
+                                      
+                                      slots.forEach((pK, i) => {
+                                        const iKey = `constructie_${item.id}_${pK}`;
+                                        const allItemP = [...(item.photos || []), ...(item.photoUrl ? [item.photoUrl] : [])].filter((p: string, idx: number, arr: string[]) => arr.indexOf(p) === idx);
+                                        const selIdxStr = (data.installations as any)?.[`selectedPhotoIndex_${iKey}`];
+                                        
+                                        const idx = selIdxStr !== undefined && selIdxStr !== '-1' ? parseInt(selIdxStr, 10) : (i < allItemP.length && selIdxStr !== '-1' ? i : -1);
+                                        
+                                        let url: string | undefined;
+                                        if (idx !== -1) {
+                                          url = allItemP[idx];
+                                        }
+                                        if (url && url !== '-' && url !== '') {
+                                          activePhotos.push({ url, slotKey: iKey, index: i + 1, internalIndex: idx, pK });
+                                        }
+                                      });
+
+                                      const handleConstructiePhotoDelete = (deletedSlotKey: string) => {
+                                        const removeIdx = activePhotos.findIndex(p => p.slotKey === deletedSlotKey);
+                                        if (removeIdx === -1) return;
+                                        
+                                        const newActivePhotos = [...activePhotos];
+                                        newActivePhotos.splice(removeIdx, 1);
+                                        
+                                        const activeId = localStorage.getItem('installatie_active_id_current') || '1';
+                                        
+                                        slots.forEach((sKey, i) => {
+                                          const fullKey = `constructie_${item.id}_${sKey}`;
+                                          const newIndex = i < newActivePhotos.length ? newActivePhotos[i].internalIndex : -1;
+                                          updateInstallationField(activeId, `selectedPhotoIndex_${fullKey}`, newIndex.toString());
+                                          onChange(`installations.selectedPhotoIndex_${fullKey}`, newIndex.toString());
+                                        });
+                                      };
+
+                                      const emptySlotIndex = slots.findIndex(s => !activePhotos.some(p => p.pK === s));
+                                      const nextSlotKey = emptySlotIndex !== -1 ? `constructie_${item.id}_${slots[emptySlotIndex]}` : null;
+                                      const nextSlotTitleIndex = emptySlotIndex !== -1 ? emptySlotIndex + 1 : -1;
+
+                                      return (
+                                        <div className="grid grid-cols-3 lg:grid-cols-4 gap-2 w-full grid-flow-row-dense">
+                                          {activePhotos.map((photo) => {
+                                            const itemContext = { type: 'constructie' as const, id: item.id || originalIdx.toString(), index: originalIdx };
+                                            return (
+                                              <DynamicMasonryImage
+                                                key={photo.slotKey}
+                                                src={photo.url}
+                                                alt={`${item.naam || 'Constructie'} ${photo.index}`}
+                                                readOnly={false}
+                                                slotKey={photo.slotKey}
+                                                categoryName={item.naam || 'Constructie'}
+                                                title={`${item.naam || item.type || 'Constructie'} ${photo.index}`}
+                                                setPhotoSelectorModal={(modal) => setPhotoSelectorModal({ ...modal, itemContext })}
+                                                onDelete={handleConstructiePhotoDelete}
+                                                onPhotoClick={() => openLightbox(activePhotos.map(p => p.url), activePhotos.findIndex(p => p.slotKey === photo.slotKey))}
+                                                makeInstActive={() => {}}
+                                              />
+                                            );
+                                          })}
+                                          
+                                          {nextSlotKey && (
+                                            <div
+                                              onClick={() => {
+                                                const itemContext = { type: 'constructie' as const, id: item.id || originalIdx.toString(), index: originalIdx };
+                                                setPhotoSelectorModal({ isOpen: true, slotKey: nextSlotKey, categoryName: item.naam || 'Constructie', title: `${item.naam || item.type || 'Constructie'} ${nextSlotTitleIndex}`, visiblePhotos: activePhotos.map(p => p.url), itemContext });
+                                              }}
+                                              className="col-span-1 border border-[#e2e8f0] border-dashed rounded-xl flex flex-col items-center justify-center bg-gray-50/50 hover:bg-neutral-100 hover:border-primary/50 text-neutral-400 aspect-[4/3] w-full print:hidden transition cursor-pointer shadow-xs p-1"
+                                            >
+                                              <Camera size={20} className="mb-1 opacity-50" />
+                                              <span className="text-[10px] font-black uppercase tracking-wider font-sans opacity-70">{t('structural.addPhoto')}</span>
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    })()}
+                                  </div>
                                 </div>
                               );
                             })}
@@ -2611,14 +2832,20 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
               ];
 
               const handleBouwkundigRowChange = (originalIdx: number, field: string, value: string) => {
+                setFieldFlagGreen(`bouwkundig_${originalIdx}`);
                 const current = data.bouwkundigRows || defaultBouwkundigRows;
                 if (originalIdx >= 0 && originalIdx < current.length) {
                   const updated = [...current];
                   const newRow = { ...updated[originalIdx], [field]: value };
-                  if (field === 'breedte' || field === 'hoogte') {
+                  if (field === 'oppervlakte') {
+                    newRow.breedte = '';
+                    newRow.hoogte = '';
+                  } else if (field === 'breedte' || field === 'hoogte') {
                     const w = parseFloat(newRow.breedte?.toString().replace(',', '.') || '0') || 0;
                     const h = parseFloat(newRow.hoogte?.toString().replace(',', '.') || '0') || 0;
-                    newRow.oppervlakte = (w * h).toFixed(2);
+                    if (w > 0 && h > 0) {
+                      newRow.oppervlakte = (w * h).toFixed(2);
+                    }
                   }
                   updated[originalIdx] = newRow;
                   onChange('bouwkundigRows', updated as any);
@@ -2687,7 +2914,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                     {onViewChange && (
                       <button
                         type="button"
-                        onClick={() => onViewChange('geometry')}
+                        onClick={() => onViewChange('bouwkundig-gevel')}
                         className="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-xl text-[10px] font-black flex items-center gap-1.5 transition-all cursor-pointer no-print shrink-0 uppercase tracking-wider font-sans"
                       >
                         <Layers size={11} />
@@ -2705,6 +2932,26 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                           <h3 className="text-[12px] font-black text-on-surface-variant/80 uppercase tracking-wider font-sans">
                             {cat.title} ({items.length})
                           </h3>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const newRow = {
+                                type: cat.key,
+                                naam: `Nieuwe ${cat.key}`,
+                                breedte: '',
+                                hoogte: '',
+                                oppervlakte: '',
+                                hellingshoek: cat.key === 'Dak' ? '45' : '90',
+                                grenstAan: cat.key === 'Vloer' ? 'Kruipruimte' : 'Buitenlucht'
+                              };
+                              setEditingBouwkundigRow(newRow as any);
+                              setEditingBouwkundigIndex(allBouwkundig.length);
+                              setIsBouwkundigModalOpen(true);
+                            }}
+                            className="text-[10px] font-black text-primary hover:bg-primary/5 px-2 py-1 rounded transition-colors uppercase tracking-wider font-sans"
+                          >
+                            + Add {cat.title.toLowerCase()}
+                          </button>
                         </div>
 
                         {items.length === 0 ? (
@@ -2717,19 +2964,26 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                               const originalIdx = allBouwkundig.indexOf(item);
                               const itemKozijnen = data.kozijnen?.filter((k: any) => {
                                 if (!k.gevel) return false;
-                                const linkedTo = typeof k.gevel === 'string' ? k.gevel.split(',').map((s: string) => s.trim()) : [];
-                                return (item.naam && linkedTo.includes(item.naam)) || (item.gevel && linkedTo.includes(item.gevel));
+                                const linkedTo = k.gevel.split(',').map((s: string) => s.trim().toLowerCase());
+                                const targets = [item.naam, item.gevel, item.id].filter(Boolean).map((s: string) => s.toString().trim().toLowerCase());
+                                return targets.some(t => linkedTo.includes(t));
                               }) || [];
 
                               const handleKozijnChange = (kId: string, kField: string, kVal: string) => {
+                                setFieldFlagGreen(`library_${kId}`);
                                 const currentKozijnen = data.kozijnen || [];
                                 const updated = currentKozijnen.map(k => {
                                   if (k.id === kId) {
                                     const newK = { ...k, [kField]: kVal };
-                                    if (kField === 'width' || kField === 'height') {
+                                    if (kField === 'area') {
+                                      newK.width = '';
+                                      newK.height = '';
+                                    } else if (kField === 'width' || kField === 'height') {
                                       const w = parseFloat(newK.width?.toString().replace(',', '.') || '0') || 0;
                                       const h = parseFloat(newK.height?.toString().replace(',', '.') || '0') || 0;
-                                      newK.area = (w * h).toFixed(2);
+                                      if (w > 0 && h > 0) {
+                                        newK.area = (w * h).toFixed(2);
+                                      }
                                     }
                                     return newK;
                                   }
@@ -2745,16 +2999,15 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                               } else if (bFlag === 'yellow') {
                                 bBorderStyle = '!border-2 !border-amber-500 !bg-amber-50/10 ring-2 ring-amber-100';
                               } else if (bFlag === 'green') {
-                                              bBorderStyle = '!border-2 !border-green-500 !bg-green-50/10 ring-2 ring-green-100';
+                                bBorderStyle = '!border-2 !border-green-500 !bg-green-50/10 ring-2 ring-green-100';
                               }
 
                               return (
-                                <div key={item.constructieId || index} className="">
-                                  <div className="flex justify-between items-start pb-1 border-b border-outline-variant/10 mb-3 gap-2">
+                                <div key={item.id || item.naam || index} className="flex flex-col gap-4 mb-8">
+                                  <div className="flex flex-col md:flex-row print:flex-row gap-6 w-full items-start">
+                                  <div className={`rounded-2xl p-4 w-full md:w-[300px] print:w-[300px] shrink-0 shadow-2xs flex flex-col ${bBorderStyle}`}>
+                                    <div className="flex justify-between items-start mb-3 gap-2">
                                     <div className="flex items-start gap-1 min-w-0 flex-1">
-                                      <span className="text-primary text-xs font-black uppercase tracking-wide font-sans mt-0.5 shrink-0">
-                                        {cat.title.split(' ')[0]}.{index + 1}
-                                      </span>
                                       <span
                                         contentEditable
                                         suppressContentEditableWarning
@@ -2766,26 +3019,37 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                     </div>
                                     <div className="flex items-center gap-2 shrink-0">
                                       {renderFlagCycleClicker(`bouwkundig_${originalIdx}`)}
-                                      {onViewChange && (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            const targetView = item.type === 'Vloer' ? 'bouwkundig-vloer' : item.type === 'Dak' ? 'bouwkundig-dak' : 'bouwkundig-gevel';
-                                            safeSetItem('geometry_active_tab', item.type === 'Vloer' ? 'Vloer' : item.type === 'Dak' ? 'Dak' : 'Gevel');
-                                            onViewChange(targetView);
-                                          }}
-                                          className="text-[9px] font-black text-primary bg-primary/10 hover:bg-primary/20 border border-primary/20 px-2 py-0.5 rounded-full uppercase tracking-wider cursor-pointer no-print font-sans"
-                                          title="Bewerken op Geometrypagina"
-                                        >
-                                          Bewerken
-                                        </button>
-                                      )}
+                                      {renderRoleBadge(`bouwkundig_${originalIdx}`)}
+                                        <div className="flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingBouwkundigRow({
+                                                ...item,
+                                                flag: fieldFlags[`bouwkundig_${originalIdx}`]
+                                              });
+                                              setEditingBouwkundigIndex(originalIdx);
+                                              setIsBouwkundigModalOpen(true);
+                                            }}
+                                            className="bg-primary/10 hover:bg-primary text-primary hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs"
+                                            title="Bewerken in popup"
+                                          >
+                                            <Pencil size={11} />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setBouwkundigToDelete(originalIdx);
+                                            }}
+                                            className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs"
+                                            title="Verwijderen"
+                                          >
+                                            <Trash2 size={11} />
+                                          </button>
+                                        </div>
                                     </div>
-                                  </div>
-
-                                  <div className="flex flex-col md:flex-row print:flex-row gap-6 w-full items-start">
-                                    <div className={`rounded-2xl p-4.5 w-full md:w-[300px] print:w-[300px] shrink-0 shadow-2xs flex flex-col ${bBorderStyle}`}>
-                                      <div className="grid grid-cols-2 gap-x-4 gap-y-4 text-xs font-bold flex-1">
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-x-4 gap-y-4 text-xs font-bold flex-1">
                                         <div className="w-full flex flex-col">
                                           <div className="flex items-center gap-1.5 mb-1.5 justify-between">
                                             <label className="text-[9px] font-black text-on-surface-variant/40 tracking-wider block uppercase font-sans">Constructie</label>
@@ -2845,7 +3109,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                           </>
                                         )}
 
-                                        <div>{renderBouwkundigCell('Oppervlakte', item.oppervlakte || '-', 'oppervlakte', originalIdx, 'readonly')}</div>
+                                        <div>{renderBouwkundigCell('Oppervlakte (m²)', item.oppervlakte || '-', 'oppervlakte', originalIdx, 'text')}</div>
 
                                         {item.type === 'Dak' && (
                                           <div>{renderBouwkundigCell('Hellingshoek', item.hellingshoek || '-', 'hellingshoek', originalIdx)}</div>
@@ -2859,8 +3123,9 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                                 <span className="text-[9px] text-on-surface-variant/40 italic block text-center py-1">Geen kozijnen beschikbaar.</span>
                                               ) : (
                                                 data.kozijnen.map((k: any) => {
-                                                  const linkedTo = typeof k.gevel === 'string' ? k.gevel.split(',').map((s: string) => s.trim()) : [];
-                                                  const isLinked = Boolean((item.naam && linkedTo.includes(item.naam)) || (item.gevel && linkedTo.includes(item.gevel)));
+                                                  const linkedTo = k.gevel ? k.gevel.split(',').map((s: string) => s.trim().toLowerCase()) : [];
+                                                  const targets = [item.naam, item.gevel, item.id].filter(Boolean).map((s: string) => s.toString().trim().toLowerCase());
+                                                  const isLinked = Boolean(targets.some(t => linkedTo.includes(t)));
                                                   return (
                                                     <label key={k.id} className="flex items-start gap-2 text-xs font-bold text-on-surface-variant/80 cursor-pointer p-1 rounded hover:bg-white transition-colors">
                                                       <input
@@ -2870,17 +3135,17 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                                         onChange={(e) => {
                                                           const checked = e.target.checked;
                                                           const list = data.kozijnen || [];
+                                                          const target = item.naam || item.gevel || item.id;
+                                                          if (!target) return;
                                                           const updated = list.map((kz: any) => {
                                                             if (kz.id === k.id) {
-                                                              let currentGevels = typeof kz.gevel === 'string' ? kz.gevel.split(',').map((s: string) => s.trim()).filter(Boolean) : [];
+                                                              let currentGevels = kz.gevel ? kz.gevel.split(',').map((s: string) => s.trim()).filter(Boolean) : [];
                                                               if (checked) {
-                                                                const target = item.naam || item.gevel || item.id;
-                                                                if (target && !currentGevels.includes(target)) {
+                                                                if (!currentGevels.some((g: string) => g.toLowerCase() === target.toLowerCase())) {
                                                                   currentGevels.push(target);
                                                                 }
                                                               } else {
-                                                                if (item.naam) currentGevels = currentGevels.filter((g: string) => g !== item.naam);
-                                                                if (item.gevel) currentGevels = currentGevels.filter((g: string) => g !== item.gevel);
+                                                                currentGevels = currentGevels.filter((g: string) => !targets.includes(g.toLowerCase()));
                                                               }
                                                               return { ...kz, gevel: currentGevels.join(', ') };
                                                             }
@@ -2891,7 +3156,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                                       />
                                                       <div className="flex flex-col">
                                                         <span className="text-on-background text-[10px] leading-tight">{k.naam}</span>
-                                                        <span className="text-[9px] text-on-surface-variant/50 font-semibold leading-tight">{k.width} m x {k.height} m (Area: {k.area} mÂ²)</span>
+                                                        <span className="text-[9px] text-on-surface-variant/50 font-semibold leading-tight">{k.width} m x {k.height} m (Area: {k.area} m²)</span>
                                                       </div>
                                                     </label>
                                                   );
@@ -2910,7 +3175,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                         const activePhotos: any[] = [];
                                         
                                         slots.forEach((pK, i) => {
-                                          const iKey = `bouwkundig_${item.constructieId || index}_${pK}`;
+                                          const iKey = `bouwkundig_${item.id || item.naam || index}_${pK}`;
                                           const allItemP = [...(item.photos || []), ...(item.photoUrl ? [item.photoUrl] : [])].filter((p: string, i: number, arr: string[]) => arr.indexOf(p) === i);
                                           const selIdxStr = (data.installations as any)?.[`selectedPhotoIndex_${iKey}`];
                                           
@@ -2935,7 +3200,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                           const activeId = localStorage.getItem('installatie_active_id_current') || '1';
                                           
                                           slots.forEach((sKey, i) => {
-                                            const fullKey = `bouwkundig_${item.constructieId || index}_${sKey}`;
+                                            const fullKey = `bouwkundig_${item.id || item.naam || index}_${sKey}`;
                                             const newIndex = i < newActivePhotos.length ? newActivePhotos[i].internalIndex : -1;
                                             updateInstallationField(activeId, `selectedPhotoIndex_${fullKey}`, newIndex.toString());
                                             onChange(`installations.selectedPhotoIndex_${fullKey}`, newIndex.toString());
@@ -2943,13 +3208,13 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                         };
 
                                         const emptySlotIndex = slots.findIndex(s => !activePhotos.some(p => p.pK === s));
-                                        const nextSlotKey = emptySlotIndex !== -1 ? `bouwkundig_${item.constructieId || index}_${slots[emptySlotIndex]}` : null;
+                                        const nextSlotKey = emptySlotIndex !== -1 ? `bouwkundig_${item.id || item.naam || index}_${slots[emptySlotIndex]}` : null;
                                         const nextSlotTitleIndex = emptySlotIndex !== -1 ? emptySlotIndex + 1 : -1;
 
                                         return (
                                           <div className="grid grid-cols-3 lg:grid-cols-4 gap-2 w-full grid-flow-row-dense">
                                             {activePhotos.map((photo) => {
-                                              const itemContext = { type: 'bouwkundig' as const, id: item.constructieId || item.id || item.naam || originalIdx.toString(), index: originalIdx };
+                                              const itemContext = { type: 'bouwkundig' as const, id: item.id || item.naam || originalIdx.toString(), index: originalIdx };
                                               return (
                                                 <DynamicMasonryImage
                                                   key={photo.slotKey}
@@ -2957,7 +3222,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                                   alt={`${item.naam || 'Bouwkundig'} ${photo.index}`}
                                                   readOnly={false}
                                                   slotKey={photo.slotKey}
-                                                  categoryName="Bouwkundig"
+                                                  categoryName={item.naam || item.type || 'Gevel'}
                                                   title={`${item.naam || item.type || 'Gevel'} ${photo.index}`}
                                                   setPhotoSelectorModal={(modal) => setPhotoSelectorModal({ ...modal, itemContext })}
                                                   onDelete={handleBouwkundigPhotoDelete}
@@ -2970,13 +3235,13 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                             {nextSlotKey && (
                                               <div
                                                 onClick={() => {
-                                                  const itemContext = { type: 'bouwkundig' as const, id: item.constructieId || item.id || item.naam || originalIdx.toString(), index: originalIdx };
-                                                  setPhotoSelectorModal({ isOpen: true, slotKey: nextSlotKey, categoryName: 'Bouwkundig', title: `${item.naam || item.type || 'Gevel'} ${nextSlotTitleIndex}`, visiblePhotos: activePhotos.map(p => p.url), itemContext });
+                                                  const itemContext = { type: 'bouwkundig' as const, id: item.id || item.naam || originalIdx.toString(), index: originalIdx };
+                                                  setPhotoSelectorModal({ isOpen: true, slotKey: nextSlotKey, categoryName: item.naam || item.type || 'Gevel', title: `${item.naam || item.type || 'Gevel'} ${nextSlotTitleIndex}`, visiblePhotos: activePhotos.map(p => p.url), itemContext });
                                                 }}
                                                 className="col-span-1 border border-[#e2e8f0] border-dashed rounded-xl flex flex-col items-center justify-center bg-gray-50/50 hover:bg-neutral-100 hover:border-primary/50 text-neutral-400 aspect-[4/3] w-full print:hidden transition cursor-pointer shadow-xs"
                                               >
                                                 <Camera size={20} className="mb-1 opacity-50" />
-                                                <span className="text-[10px] font-black uppercase tracking-wider font-sans opacity-70">Voeg foto toe</span>
+                                                <span className="text-[10px] font-black uppercase tracking-wider font-sans opacity-70">{t('structural.addPhoto')}</span>
                                               </div>
                                             )}
                                           </div>
@@ -2985,11 +3250,35 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                     </div>
                                   </div>
 
-                                  {itemKozijnen.length > 0 && (
+                                  {cat.key !== 'Vloer' && (
                                     <div className="mt-4 pt-4 border-t border-dashed border-outline-variant/15">
-                                      <h5 className="text-[10px] font-black text-on-surface-variant/50 uppercase tracking-wider font-sans mb-3">
+                                      <div className="flex items-center justify-between mb-3">
+                                      <h5 className="text-[10px] font-black text-on-surface-variant/50 uppercase tracking-wider font-sans">
                                         Gekoppelde Kozijnen ({itemKozijnen.length})
                                       </h5>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const newId = `k-${Date.now()}`;
+                                          const newKozijn = {
+                                            id: newId,
+                                            naam: `Nieuw Kozijn`,
+                                            gevel: item.naam || item.gevel || item.id,
+                                            width: '',
+                                            height: '',
+                                            area: '',
+                                            constructieId: '',
+                                            photos: [],
+                                            photoUrl: ''
+                                          };
+                                          setEditingKozijnRow(newKozijn as any);
+                                        }}
+                                        className="text-[10px] font-black text-primary hover:bg-primary/5 px-2 py-1 rounded transition-colors uppercase tracking-wider font-sans flex items-center gap-1 print:hidden"
+                                      >
+                                        + Add Kozijn
+                                      </button>
+                                    </div>
+                                    {itemKozijnen.length > 0 && (
                                       <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-4">
                                         {itemKozijnen.map((k: any, kIdx: number) => {
                                           const kImgKey = `kozijn_${k.id}`;
@@ -3008,6 +3297,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                           const overstekRow = data.overstekRows?.find((r: any) => r.kozijnId === k.id && (r.gevel === item.naam || r.gevel === item.gevel)) || {};
 
                                           const handleOverstekChange = (field: string, val: string) => {
+                                            setFieldFlagGreen(`bouwkundig_${originalIdx}`);
                                             const currentRows = data.overstekRows || [];
                                             const idx = currentRows.findIndex((r: any) => r.kozijnId === k.id && (r.gevel === item.naam || r.gevel === item.gevel));
                                             if (idx >= 0) {
@@ -3095,18 +3385,34 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                                   </div>
                                                   <div className="flex items-center gap-2 shrink-0">
                                                     {renderFlagCycleClicker(`library_${k.id}`)}
-                                                    {onViewChange && (
+                                                    {renderRoleBadge(`library_${k.id}`)}
+                                                    <div className="flex items-center gap-1">
                                                       <button
                                                         type="button"
                                                         onClick={() => {
-                                                          onViewChange('geometry-kozijn');
+                                                          setEditingKozijnRow({
+                                                            ...k,
+                                                            flag: fieldFlags[`library_${k.id}`]
+                                                          });
                                                         }}
-                                                        className="text-[9px] font-black text-primary bg-primary/10 hover:bg-primary/20 border border-primary/20 px-2 py-0.5 rounded-full uppercase tracking-wider cursor-pointer no-print font-sans"
-                                                        title="Bewerken op Geometrypagina"
+                                                        className="bg-primary/10 hover:bg-primary text-primary hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs"
+                                                        title="Bewerk Frame & Glass"
                                                       >
-                                                        Bewerken
+                                                        <Pencil size={11} />
                                                       </button>
-                                                    )}
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                          if (window.confirm('Weet je zeker dat je dit kozijn wilt verwijderen?')) {
+                                                            onChange('kozijnen', (data.kozijnen || []).filter((kz: any) => kz.id !== k.id));
+                                                          }
+                                                        }}
+                                                        className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs"
+                                                        title="Verwijderen"
+                                                      >
+                                                        <Trash2 size={11} />
+                                                      </button>
+                                                    </div>
                                                   </div>
                                                 </div>
 
@@ -3117,7 +3423,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                                   </div>
                                                   <div>{renderKozijnCell('Breedte (m)', k.width || '-', 'width')}</div>
                                                   <div>{renderKozijnCell('Hoogte (m)', k.height || '-', 'height')}</div>
-                                                  <div>{renderKozijnCell('Area (mÂ²)', k.area || '-', 'area', 'readonly')}</div>
+                                                  <div>{renderKozijnCell('Area (m²)', k.area || '-', 'area', 'text')}</div>
 
                                                   <div className="w-full flex flex-col">
                                                     <div className="flex items-center gap-1.5 mb-1.5 justify-between">
@@ -3141,27 +3447,11 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
 
                                               <div className="w-28 md:w-36 print:w-32 flex-shrink-0 flex flex-col h-full self-stretch">
                                                 {(() => {
-                                                  const kImgKey = `kozijn_${item.constructieId || item.id || originalIdx}_${k.id || kIdx}`;
-                                                  const targetId = (k.id || k.naam || '').toString().trim().toLowerCase();
-                                                  const kLib = data.kozijnenLibrary || defaultKozijnenLibrary;
-                                                  const matchingLib = kLib.find((libItem: any) =>
-                                                    (libItem.id && libItem.id.toString().trim().toLowerCase() === targetId) ||
-                                                    (libItem.naam && libItem.naam.toString().trim().toLowerCase() === targetId)
-                                                  );
-                                                  const kList = data.kozijnen || [];
-                                                  const matchingList = kList.filter((kItem: any) =>
-                                                    (kItem.id && kItem.id.toString().trim().toLowerCase() === targetId) ||
-                                                    (kItem.naam && kItem.naam.toString().trim().toLowerCase() === targetId)
-                                                  );
+                                                  // Use the exact same key and photos as the outer scope to stay consistent with the table view
+                                                  const currentImgKey = `kozijn_${k.id}`;
+                                                  const allKozijnPhotos = allKPhotos;
 
-                                                  const allKozijnPhotos = [
-                                                    ...(matchingLib?.photos || []),
-                                                    ...(matchingLib?.photoUrl ? [matchingLib.photoUrl] : []),
-                                                    ...matchingList.flatMap((m: any) => [...(m.photos || []), ...(m.photoUrl ? [m.photoUrl] : [])]),
-                                                    ...(k.photos || []),
-                                                    ...(k.photoUrl ? [k.photoUrl] : [])
-                                                  ].filter((p: string, i: number, arr: string[]) => p && arr.indexOf(p) === i);
-                                                  const selectedIdxStr = (data.installations as any)?.[`selectedPhotoIndex_${kImgKey}`];
+                                                  const selectedIdxStr = (data.installations as any)?.[`selectedPhotoIndex_${currentImgKey}`];
                                                   let kImgUrl: string | undefined;
                                                   if (selectedIdxStr !== undefined) {
                                                     if (selectedIdxStr !== '-1') {
@@ -3174,7 +3464,14 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
 
                                                   return (
                                                     <div
-                                                      onClick={() => setPhotoSelectorModal({ isOpen: true, slotKey: kImgKey, categoryName: 'Kozijnen', title: k.naam || 'Kozijn', existingPhotoUrl: kImgUrl, itemContext })}
+                                                      onClick={() => {
+                                                        if (hasKPhoto && kImgUrl) {
+                                                          const pIdx = allKPhotos.indexOf(kImgUrl);
+                                                          openLightbox(allKPhotos, pIdx >= 0 ? pIdx : 0);
+                                                        } else {
+                                                          setPhotoSelectorModal({ isOpen: true, slotKey: currentImgKey, categoryName: 'Kozijnen', title: k.naam || 'Kozijn', existingPhotoUrl: kImgUrl, itemContext });
+                                                        }
+                                                      }}
                                                       className={`group relative rounded-2xl overflow-hidden flex items-center justify-center text-center transition w-full h-full min-h-[140px] print:min-h-[140px] print:h-full cursor-pointer ${hasKPhoto ? 'border border-outline-variant/15 bg-neutral-50 shadow-2xs hover:shadow-xs hover:border-primary/50 print:border print:bg-neutral-50' : 'border border-dashed border-outline-variant/30 bg-transparent hover:bg-neutral-50/50 print:hidden'}`}
                                                     >
                                                       {hasKPhoto ? (
@@ -3199,9 +3496,6 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                                                 if (itemContext) {
                                                                   const lib = data.kozijnenLibrary || defaultKozijnenLibrary;
                                                                   let idxInLib = lib.findIndex((itemObj: any) => (itemObj.id && itemObj.id === itemContext.id) || (itemObj.naam && itemObj.naam === itemContext.id));
-                                                                  if (idxInLib === -1 && itemContext.index !== undefined && itemContext.index < lib.length) {
-                                                                    idxInLib = itemContext.index;
-                                                                  }
                                                                   if (idxInLib >= 0) {
                                                                     const libObj = lib[idxInLib];
                                                                     const allCurrent = [...(libObj.photos || []), ...(libObj.photoUrl ? [libObj.photoUrl] : [])].filter((p: string, i: number, arr: string[]) => p && arr.indexOf(p) === i);
@@ -3232,7 +3526,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                                                     onChange('kozijnen', updatedKozijnen as any);
                                                                   }
                                                                 }
-                                                                onChange(`installations.selectedPhotoIndex_${kImgKey}`, '-1');
+                                                                onChange(`installations.selectedPhotoIndex_${currentImgKey}`, '-1');
                                                               }}
                                                               className="bg-red-500 hover:bg-red-600 text-white rounded-full p-1.5 shadow-md transition cursor-pointer flex items-center justify-center"
                                                               title="Verwijder foto"
@@ -3244,7 +3538,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                                       ) : (
                                                         <div className="flex flex-col items-center justify-center gap-1.5 opacity-50 group-hover:opacity-100 transition-opacity print:hidden">
                                                           <ImageIcon size={20} className="stroke-[1.5]" />
-                                                          <span className="text-[8px] font-black uppercase tracking-wider block text-on-surface-variant/40 leading-none">Foto</span>
+                                                          <span className="text-[8px] font-black uppercase tracking-wider block text-on-surface-variant/40 leading-none">{t('structural.addPhoto')}</span>
                                                         </div>
                                                       )}
                                                     </div>
@@ -3255,8 +3549,9 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                           );
                                         })}
                                       </div>
-                                    </div>
-                                  )}
+                                    )}
+                                  </div>
+                                )}
                                 </div>
                               );
                             })}
@@ -3276,7 +3571,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
           <div className="bg-white rounded-3xl max-w-md w-full max-h-[85vh] overflow-hidden flex flex-col shadow-2xl border border-outline-variant/10 animate-in fade-in zoom-in-95 duration-150">
             <div className="flex justify-between items-center px-6 py-4.5 border-b border-outline-variant/10">
               <h3 className="text-sm font-black text-[#191c1d] uppercase tracking-wider font-sans">
-                {photoSelectorModal.title}
+                MEDIA BIBLIOTHEEK ({(photoSelectorModal.categoryName || photoSelectorModal.title || '').toUpperCase()})
               </h3>
               <button
                 type="button"
@@ -3296,73 +3591,53 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
 
                 if (itemContext) {
                   isSharedContext = true;
-                  let rawPhotos: string[] = [];
+                  let assignedPhotos: string[] = [];
                   if (itemContext.type === 'bouwkundig') {
                     const bRows = data.bouwkundigRows || defaultBouwkundigRows;
-                    let row = bRows.find((r: any) => (r.constructieId && r.constructieId === itemContext.id) || (r.id && r.id === itemContext.id) || (r.naam && r.naam === itemContext.id));
-                    if (!row && itemContext.index !== undefined) {
-                      row = bRows[itemContext.index];
-                    }
+                    let row = bRows.find((r: any) => (r.id && r.id === itemContext.id) || (r.naam && r.naam === itemContext.id));
                     if (row) {
-                      rawPhotos = [...(row.photos || []), ...(row.photoUrl ? [row.photoUrl] : [])];
+                      assignedPhotos = [...(row.photos || []), ...(row.photoUrl ? [row.photoUrl] : [])];
+                    }
+                  } else if (itemContext.type === 'constructie') {
+                    const allC = data.constructies || [];
+                    let row = allC.find((r: any) => (r.id && r.id === itemContext.id));
+                    if (row) {
+                      assignedPhotos = [...(row.photos || []), ...(row.photoUrl ? [row.photoUrl] : [])];
                     }
                   } else if (itemContext.type === 'kozijn') {
                     const targetId = (itemContext.id || '').toString().trim().toLowerCase();
-                    const kLib = data.kozijnenLibrary || defaultKozijnenLibrary;
-                    let lib = kLib.find((k: any) =>
-                      (k.id && k.id.toString().trim().toLowerCase() === targetId) ||
-                      (k.naam && k.naam.toString().trim().toLowerCase() === targetId)
-                    );
-                    if (!lib && itemContext.index !== undefined && itemContext.index < kLib.length) {
-                      lib = kLib[itemContext.index];
-                    }
-                    if (lib) {
-                      rawPhotos.push(...(lib.photos || []), ...(lib.photoUrl ? [lib.photoUrl] : []));
-                    }
                     const kList = data.kozijnen || [];
                     const matchingList = kList.filter((k: any) =>
                       (k.id && k.id.toString().trim().toLowerCase() === targetId) ||
                       (k.naam && k.naam.toString().trim().toLowerCase() === targetId)
                     );
                     matchingList.forEach((m: any) => {
-                      rawPhotos.push(...(m.photos || []), ...(m.photoUrl ? [m.photoUrl] : []));
+                      assignedPhotos.push(...(m.photos || []), ...(m.photoUrl ? [m.photoUrl] : []));
                     });
                     if (photoSelectorModal.existingPhotoUrl) {
-                      rawPhotos.push(photoSelectorModal.existingPhotoUrl);
+                      assignedPhotos.push(photoSelectorModal.existingPhotoUrl);
                     }
                   }
 
-                  // De-duplicate
-                  rawPhotos = rawPhotos.filter((p, i, arr) => arr.indexOf(p) === i);
+                  const globalPhotos = Array.isArray(data.photos) ? data.photos.map(p => p.url || p.file_url).filter(Boolean) : [];
+                  assignedPhotos = assignedPhotos.filter((p, i, arr) => p && arr.indexOf(p) === i);
+                  const allAvailable = [...assignedPhotos, ...globalPhotos].filter((p, i, arr) => p && arr.indexOf(p) === i);
 
-                  // Map to the object shape expected by the modal
-                  imageFiles = rawPhotos.map((url, i) => ({
+                  if (photoSelectorModal.existingPhotoUrl && !allAvailable.includes(photoSelectorModal.existingPhotoUrl)) {
+                    allAvailable.unshift(photoSelectorModal.existingPhotoUrl);
+                  }
+
+                  imageFiles = allAvailable.map((url, i) => ({
                     name: `Foto ${i + 1}`,
                     type: 'image/jpeg',
                     dataUrl: url,
-                    isExisting: true, // Mark as existing so deleting triggers remove logic
-                    isSharedContext: true // Distinguish from the simple single existing photo
+                    isExisting: true,
+                    isSharedContext: true,
+                    isAssignedToRow: assignedPhotos.includes(url)
                   }));
                 } else {
-                  const filesKey = `files_${categoryName.replace(/[^a-zA-Z0-9_]/g, '')}`;
-                  let localFiles = (data.installations as any)?.[filesKey] || [];
-                  const localImages = localFiles.filter((f: any) => f.type?.startsWith('image/'));
-
-                  // Map all global project photos
-                  const globalPhotos = (data.photos || []).map(p => ({
-                    name: p.file_name || 'Project foto',
-                    type: p.file_type || 'image/jpeg',
-                    dataUrl: getPhotoDisplayUrl(p.file_url),
-                    isExisting: true
-                  }));
-
-                  // Combine them and de-duplicate by dataUrl
-                  imageFiles = [...globalPhotos];
-                  localImages.forEach((lf: any) => {
-                    if (!imageFiles.some(gf => gf.dataUrl === lf.dataUrl)) {
-                      imageFiles.push(lf);
-                    }
-                  });
+                  const activeId = localStorage.getItem('installatie_active_id_current') || '1';
+                  imageFiles = getCategoryFiles(categoryName, activeId);
 
                   const toAdd = [
                     ...(photoSelectorModal.existingPhotoUrl ? [photoSelectorModal.existingPhotoUrl] : []),
@@ -3381,26 +3656,6 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                   });
                 }
 
-                // Append all resident photos from allAuditPhotos & data.photos so bewoner photos appear in the selector!
-                const residentPhotos = [...allAuditPhotos, ...(Array.isArray(data.photos) ? data.photos : [])];
-                residentPhotos.forEach((photoObj: any) => {
-                  const displayUrl = getPhotoDisplayUrl(photoObj.file_url || photoObj.url);
-                  if (displayUrl && !imageFiles.some((f: any) => f.dataUrl === displayUrl)) {
-                    let label = 'Foto van Bewoner';
-                    if (photoObj.category) label = photoObj.category;
-                    else if (photoObj.room_id) label = photoObj.room_id;
-                    else if (photoObj.scope) label = photoObj.scope;
-
-                    imageFiles.push({
-                      name: label,
-                      type: 'image/jpeg',
-                      dataUrl: displayUrl,
-                      isExisting: true,
-                      photoId: photoObj.id
-                    });
-                  }
-                });
-
                 let selectedIndexVal = (data.installations as any)?.[`selectedPhotoIndex_${slotKey}`];
                 let defaultIdx = 0;
                 if (slotKey.endsWith('_extra')) defaultIdx = 1;
@@ -3418,37 +3673,76 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                 return (
                   <>
                     {imageFiles.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center text-center p-8 bg-neutral-50 rounded-2xl border border-dashed border-outline-variant/15 text-on-surface-variant/40 gap-2">
-                        <ImageIcon size={32} className="stroke-[1.5]" />
-                        <p className="text-xs font-bold">Nog geen foto's geÃ¼pload voor {categoryName}</p>
+                      <div className="flex flex-col items-center justify-center text-center p-8 bg-neutral-50 rounded-2xl border border-dashed border-outline-variant/15">
+                        <div className="w-16 h-16 rounded-2xl bg-white border border-outline-variant/10 flex items-center justify-center shadow-xs mb-3">
+                          <ImageIcon size={24} className="text-on-surface-variant/40" />
+                        </div>
+                        <p className="text-xs font-bold">{t('structural.noPhotosUploaded', { name: categoryName })}</p>
                       </div>
                     ) : (
                       <div className="grid grid-cols-3 gap-3">
                         {imageFiles.map((fileObj: any, idx: number) => {
-                          const isSelected = activeIdx === idx;
+                          const isSelected = isSharedContext ? fileObj.isAssignedToRow : activeIdx === idx;
                           return (
                             <div
                               key={idx}
                               onClick={() => {
-                                const activeId = localStorage.getItem('installatie_active_id_current') || '1';
-                                const newVal = isSelected ? '-1' : idx.toString();
-                                updateInstallationField(activeId, `selectedPhotoIndex_${slotKey}`, newVal);
-                                updateInstallationField(activeId, `inst_${activeId}_selectedPhotoIndex_${slotKey}`, undefined);
-                                onChange(`installations.selectedPhotoIndex_${slotKey}`, newVal);
-                                
-                                // Map to the new database column photoUrl field
-                                const photoUrlFieldMap: Record<string, string> = {
-                                  'vent': 'ventPhotoUrl',
-                                  'verwarm': 'verwarmPhotoUrl',
-                                  'tap': 'tapPhotoUrl',
-                                  'koel': 'koelPhotoUrl',
-                                  'zon': 'zonPhotoUrl'
-                                };
-                                const dbField = photoUrlFieldMap[slotKey];
-                                if (dbField) {
-                                  const urlVal = isSelected ? '' : fileObj.dataUrl;
-                                  updateInstallationField(activeId, dbField, urlVal);
-                                  onChange(`installations.${dbField}`, urlVal);
+                                if (isSharedContext && itemContext) {
+                                  const url = fileObj.dataUrl;
+                                  if (itemContext.type === 'bouwkundig') {
+                                    const rows = data.bouwkundigRows || defaultBouwkundigRows;
+                                    let idxInRows = rows.findIndex((r: any) => (r.id && r.id === itemContext.id) || (r.naam && r.naam === itemContext.id));
+                                    if (idxInRows >= 0) {
+                                      const rowObj = rows[idxInRows];
+                                      const allCurrent = [...(rowObj.photos || []), ...(rowObj.photoUrl ? [rowObj.photoUrl] : [])].filter((p: string, i: number, arr: string[]) => p && arr.indexOf(p) === i);
+                                      let updatedPhotos = [...allCurrent];
+                                      if (isSelected) updatedPhotos = updatedPhotos.filter((p: string) => p !== url);
+                                      else updatedPhotos.push(url);
+                                      const updatedRows = [...rows];
+                                      updatedRows[idxInRows] = { ...rowObj, photos: updatedPhotos, photoUrl: updatedPhotos[0] || '' };
+                                      onChange('bouwkundigRows', updatedRows as any);
+                                      
+                                      // Toggle visually in state immediately
+                                      fileObj.isAssignedToRow = !isSelected;
+                                    }
+                                  } else if (itemContext.type === 'constructie') {
+                                    const allC = data.constructies || [];
+                                    let idxInC = allC.findIndex((r: any) => (r.id && r.id === itemContext.id));
+                                    if (idxInC >= 0) {
+                                      const rowObj = allC[idxInC];
+                                      const allCurrent = [...(rowObj.photos || []), ...(rowObj.photoUrl ? [rowObj.photoUrl] : [])].filter((p: string, i: number, arr: string[]) => p && arr.indexOf(p) === i);
+                                      let updatedPhotos = [...allCurrent];
+                                      if (isSelected) updatedPhotos = updatedPhotos.filter((p: string) => p !== url);
+                                      else updatedPhotos.push(url);
+                                      const updatedC = [...allC];
+                                      updatedC[idxInC] = { ...rowObj, photos: updatedPhotos, photoUrl: updatedPhotos[0] || '' };
+                                      onChange('constructies', updatedC as any);
+                                      
+                                      fileObj.isAssignedToRow = !isSelected;
+                                    }
+                                  } else if (itemContext.type === 'kozijn') {
+                                    const list = data.kozijnen || [];
+                                    const targetId = (itemContext.id || '').toString().trim().toLowerCase();
+                                    const updatedKozijnen = list.map((kItem: any) => {
+                                      if ((kItem.id && kItem.id.toString().trim().toLowerCase() === targetId) || (kItem.naam && kItem.naam.toString().trim().toLowerCase() === targetId)) {
+                                        const allCurrent = [...(kItem.photos || []), ...(kItem.photoUrl ? [kItem.photoUrl] : [])].filter((p: string, i: number, arr: string[]) => p && arr.indexOf(p) === i);
+                                        let updatedPhotos = [...allCurrent];
+                                        if (isSelected) updatedPhotos = updatedPhotos.filter((p: string) => p !== url);
+                                        else updatedPhotos.push(url);
+                                        return { ...kItem, photos: updatedPhotos, photoUrl: updatedPhotos[0] || '' };
+                                      }
+                                      return kItem;
+                                    });
+                                    onChange('kozijnen', updatedKozijnen as any);
+                                    
+                                    fileObj.isAssignedToRow = !isSelected;
+                                  }
+                                } else {
+                                  const activeId = localStorage.getItem('installatie_active_id_current') || '1';
+                                  const newVal = isSelected ? '-1' : idx.toString();
+                                  updateInstallationField(activeId, `selectedPhotoIndex_${slotKey}`, newVal);
+                                  updateInstallationField(activeId, `inst_${activeId}_selectedPhotoIndex_${slotKey}`, undefined);
+                                  onChange(`installations.selectedPhotoIndex_${slotKey}`, newVal);
                                 }
                               }}
                               className={`group relative aspect-square rounded-2xl overflow-hidden cursor-pointer border-2 transition-all ${isSelected
@@ -3468,13 +3762,10 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  if (fileObj.isSharedContext && itemContext) {
+                                  if (false && fileObj.isSharedContext && itemContext) {
                                     if (itemContext.type === 'bouwkundig') {
                                       const rows = data.bouwkundigRows || defaultBouwkundigRows;
-                                      let idxInRows = rows.findIndex((r: any) => (r.constructieId && r.constructieId === itemContext.id) || (r.id && r.id === itemContext.id) || (r.naam && r.naam === itemContext.id));
-                                      if (idxInRows === -1 && itemContext.index !== undefined && itemContext.index < rows.length) {
-                                        idxInRows = itemContext.index;
-                                      }
+                                      let idxInRows = rows.findIndex((r: any) => (r.id && r.id === itemContext.id) || (r.naam && r.naam === itemContext.id));
                                       if (idxInRows >= 0) {
                                         const rowObj = rows[idxInRows];
                                         const allCurrent = [...(rowObj.photos || []), ...(rowObj.photoUrl ? [rowObj.photoUrl] : [])].filter((p: string, i: number, arr: string[]) => p && arr.indexOf(p) === i);
@@ -3488,24 +3779,6 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                         onChange('bouwkundigRows', updatedRows as any);
                                       }
                                     } else if (itemContext.type === 'kozijn') {
-                                      const lib = data.kozijnenLibrary || defaultKozijnenLibrary;
-                                      let idxInLib = lib.findIndex((k: any) => (k.id && k.id === itemContext.id) || (k.naam && k.naam === itemContext.id));
-                                      if (idxInLib === -1 && itemContext.index !== undefined && itemContext.index < lib.length) {
-                                        idxInLib = itemContext.index;
-                                      }
-                                      if (idxInLib >= 0) {
-                                        const libObj = lib[idxInLib];
-                                        const allCurrent = [...(libObj.photos || []), ...(libObj.photoUrl ? [libObj.photoUrl] : [])].filter((p: string, i: number, arr: string[]) => p && arr.indexOf(p) === i);
-                                        const updatedPhotos = allCurrent.filter(p => p !== fileObj.dataUrl);
-                                        const updatedLib = [...lib];
-                                        updatedLib[idxInLib] = {
-                                          ...libObj,
-                                          photos: updatedPhotos,
-                                          photoUrl: updatedPhotos[0] || ''
-                                        };
-                                        onChange('kozijnenLibrary', updatedLib as any);
-                                      }
-
                                       const list = data.kozijnen || [];
                                       const updatedKozijnen = list.map((kItem: any) => {
                                         if ((kItem.id && kItem.id === itemContext.id) || (kItem.naam && kItem.naam === itemContext.id)) {
@@ -3529,6 +3802,43 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
                                     } else if (activeIdx > idx) {
                                       onChange(`installations.selectedPhotoIndex_${slotKey}`, (activeIdx - 1).toString());
                                     }
+                                    return;
+                                  }
+
+                                  if (fileObj.isDb) {
+                                    if (!window.confirm('Weet u zeker dat u dit bestand wilt verwijderen?')) return;
+                                    (async () => {
+                                      try {
+                                        if (fileObj.id && !String(fileObj.id).startsWith('ph_')) {
+                                          await apiRequest(`/api/photos/${fileObj.id}/link`, {
+                                            method: 'PUT',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify({ scope: '', category: '', room_id: '' })
+                                          });
+                                        }
+                                        const updatedPhotos = (data.photos || []).map(photo => 
+                                          photo.id === fileObj.id
+                                            ? { ...photo, scope: null, category: null, room_id: null }
+                                            : photo
+                                        );
+                                        onChange('photos', updatedPhotos);
+
+                                        const activeId = localStorage.getItem('installatie_active_id_current') || '1';
+                                        if (activeIdx === idx) {
+                                          updateInstallationField(activeId, `selectedPhotoIndex_${slotKey}`, '-1');
+                                          updateInstallationField(activeId, `inst_${activeId}_selectedPhotoIndex_${slotKey}`, undefined);
+                                          onChange(`installations.selectedPhotoIndex_${slotKey}`, '-1');
+                                        } else if (activeIdx > idx) {
+                                          const newIdxStr = (activeIdx - 1).toString();
+                                          updateInstallationField(activeId, `selectedPhotoIndex_${slotKey}`, newIdxStr);
+                                          updateInstallationField(activeId, `inst_${activeId}_selectedPhotoIndex_${slotKey}`, undefined);
+                                          onChange(`installations.selectedPhotoIndex_${slotKey}`, newIdxStr);
+                                        }
+                                      } catch (err) {
+                                        console.error('Failed to unlink file:', err);
+                                        alert('Verwijderen mislukt');
+                                      }
+                                    })();
                                     return;
                                   }
 
@@ -3615,17 +3925,183 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
       )}
 
       <PhotoViewerModal
-        open={selectedPhoto !== null}
+        open={!!selectedPhoto}
         onClose={() => {
           setSelectedPhoto(null);
           setLightboxPhotos([]);
         }}
-        slides={slidesFromUrls(lightboxPhotos)}
+        slides={slidesFromUrls(lightboxPhotos.length > 0 ? lightboxPhotos : (selectedPhoto ? [selectedPhoto] : []))}
         index={lightboxIndex}
         onPrev={() => setLightboxIndex(i => (i - 1 + lightboxPhotos.length) % lightboxPhotos.length)}
         onNext={() => setLightboxIndex(i => (i + 1) % lightboxPhotos.length)}
         zIndexClassName="z-[99999]"
       />
+
+      <ConstructieEditModal
+        isOpen={editingConstructieRow !== null}
+        onClose={() => setEditingConstructieRow(null)}
+        onSave={(updated) => {
+          const current = data.constructies || [];
+          const idx = current.findIndex(c => c.id === updated.id);
+          if (idx >= 0) {
+            const next = [...current];
+            next[idx] = updated;
+            onChange('constructies', next as any);
+          }
+          setEditingConstructieRow(null);
+        }}
+        initialRow={editingConstructieRow}
+        existingConstructies={data.constructies || []}
+        data={data}
+        onChangeData={onChange}
+        flagKey={editingConstructieRow ? `constructie_row_${editingConstructieRow.id}` : undefined}
+        onFlagChange={setFieldFlag}
+        onFieldEdit={setFieldFlagGreen}
+      />
+
+      <BouwkundigEditModal
+        isOpen={isBouwkundigModalOpen}
+        onClose={() => {
+          setIsBouwkundigModalOpen(false);
+          setEditingBouwkundigRow(null);
+          setEditingBouwkundigIndex(null);
+        }}
+        onSave={(updatedRow) => {
+          const rows = [...(data.bouwkundigRows || defaultBouwkundigRows)];
+          if (editingBouwkundigIndex !== null && editingBouwkundigIndex >= 0) {
+            rows[editingBouwkundigIndex] = updatedRow;
+            
+            const newFlags = { ...((data.installations as any)?.flags || {}) };
+            const flagKey = `bouwkundig_${editingBouwkundigIndex}`;
+            if (updatedRow.flag) newFlags[flagKey] = updatedRow.flag;
+            else delete newFlags[flagKey];
+            onChange('installations.flags', newFlags);
+          } else {
+            rows.push(updatedRow);
+          }
+          onChange('bouwkundigRows', rows as any);
+          setIsBouwkundigModalOpen(false);
+          setEditingBouwkundigRow(null);
+          setEditingBouwkundigIndex(null);
+        }}
+        initialRow={editingBouwkundigRow}
+        data={data}
+        onChangeData={onChange}
+        flagKey={editingBouwkundigIndex !== null ? `bouwkundig_${editingBouwkundigIndex}` : undefined}
+        onFlagChange={setFieldFlag}
+        onFieldEdit={setFieldFlagGreen}
+      />
+
+      <KozijnEditModal
+        isOpen={editingKozijnRow !== null}
+        onClose={() => setEditingKozijnRow(null)}
+        onSave={(updatedKozijn) => {
+          const currentKozijnen = data.kozijnen || [];
+          const updated = currentKozijnen.map(k => k.id === updatedKozijn.id ? updatedKozijn : k);
+          
+          const newFlags = { ...((data.installations as any)?.flags || {}) };
+          const flagKey = `library_${updatedKozijn.id}`;
+          if (updatedKozijn.flag) newFlags[flagKey] = updatedKozijn.flag;
+          else delete newFlags[flagKey];
+          onChange('installations.flags', newFlags);
+          
+          onChange('kozijnen', updated as any);
+          setEditingKozijnRow(null);
+        }}
+        initialRow={editingKozijnRow}
+        data={data}
+        onChangeData={onChange}
+        flagKey={editingKozijnRow ? `library_${editingKozijnRow.id}` : undefined}
+        onFlagChange={setFieldFlag}
+        onFieldEdit={setFieldFlagGreen}
+      />
+      <ConfirmModal
+        isOpen={categoryToDelete !== null}
+        onClose={() => setCategoryToDelete(null)}
+        onConfirm={() => {
+          if (categoryToDelete) {
+            onChange('allInstallations', (data.allInstallations || []).map((i: any) => i.id === categoryToDelete.instId ? { ...i, activeCategories: (i.activeCategories || ['Ventilatie', 'Verwarming', 'Tapwater', 'Koeling', 'Zonne-panelen']).filter((c: string) => c !== categoryToDelete.cat) } : i));
+          }
+          setCategoryToDelete(null);
+        }}
+        title="Weet je het zeker?"
+        message="Weet je zeker dat je deze categorie wilt verwijderen?"
+      />
+      <ConfirmModal
+        isOpen={installationToDelete !== null}
+        onClose={() => setInstallationToDelete(null)}
+        onConfirm={() => {
+          if (installationToDelete && (data.allInstallations || []).length > 1) {
+            const newList = (data.allInstallations || []).filter((i: any) => i.id !== installationToDelete);
+            onChange('allInstallations', newList);
+            
+            const activeId = localStorage.getItem('installatie_active_id_current') || '1';
+            if (activeId === installationToDelete && newList.length > 0) {
+              const fallbackId = newList[0].id;
+              safeSetItem('installatie_active_id_current', fallbackId);
+              onChange('installations', newList[0].details || {});
+            }
+          }
+          setInstallationToDelete(null);
+        }}
+        title="Weet je het zeker?"
+        message="Weet je zeker dat je deze gehele installatie wilt verwijderen?"
+      />
+      <ConfirmModal
+        isOpen={constructieToDelete !== null}
+        onClose={() => setConstructieToDelete(null)}
+        onConfirm={() => {
+          if (constructieToDelete !== null) {
+            const allConstructies = data.constructies || [];
+            const updated = allConstructies.filter((c: any) => c.id !== constructieToDelete);
+            onChange('constructies', updated as any);
+          }
+          setConstructieToDelete(null);
+        }}
+        title="Weet je het zeker?"
+        message="Weet je zeker dat je deze constructie wilt verwijderen?"
+      />
+      <ConfirmModal
+        isOpen={bouwkundigToDelete !== null}
+        onClose={() => setBouwkundigToDelete(null)}
+        onConfirm={() => {
+          if (bouwkundigToDelete !== null) {
+            const current = data.bouwkundigRows || defaultBouwkundigRows;
+            const updated = current.filter((_: any, idx: number) => idx !== bouwkundigToDelete);
+            onChange('bouwkundigRows', updated as any);
+          }
+          setBouwkundigToDelete(null);
+        }}
+        title="Weet je het zeker?"
+        message="Weet je zeker dat je dit bouwkundig element wilt verwijderen?"
+      />
+      {showInstallatieModal && createPortal(
+        <div className="fixed inset-0 z-[4000] flex items-center justify-center bg-black/40 font-sans" onClick={() => setShowInstallatieModal(false)}>
+          <div
+            className="bg-white shadow-2xl overflow-y-auto rounded-2xl"
+            style={{ width: '70%', maxHeight: '90vh' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 z-10 bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between rounded-t-2xl">
+              <h2 className="font-sans font-black text-lg tracking-tight text-on-background">Installatie Bewerken</h2>
+              <button
+                onClick={() => setShowInstallatieModal(false)}
+                className="p-2 hover:bg-gray-100 rounded-xl transition cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-4">
+              <InstallatieView
+                data={data}
+                onChange={onChange}
+                isModal={true}
+              />
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 };
