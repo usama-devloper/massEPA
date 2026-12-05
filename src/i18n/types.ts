@@ -18,12 +18,12 @@ export function resolveMessage(locale: Locale, key: string): string {
 
   for (const part of parts) {
     if (node == null || typeof node !== 'object' || !(part in node)) {
-      return key;
+      return '';
     }
     node = (node as Record<string, unknown>)[part];
   }
 
-  return typeof node === 'string' ? node : key;
+  return typeof node === 'string' ? node : '';
 }
 
 // Dummy comment to force Vite HMR JSON cache invalidation

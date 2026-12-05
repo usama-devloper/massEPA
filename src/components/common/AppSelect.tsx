@@ -17,11 +17,12 @@ interface AppSelectProps {
   disabled?: boolean;
   className?: string;
   id?: string;
-  /** muted = gray-50 (wizard default); white = insulation-style fields */
-  variant?: 'muted' | 'white';
+  /** muted = gray-50 (wizard default); white = insulation-style fields; compact = 34px/40px height for backoffice & invoersheet v2 grids */
+  variant?: 'muted' | 'white' | 'compact';
   searchable?: boolean;
   needsConfirmation?: boolean;
   onOpen?: () => void;
+  onConfirm?: () => void;
   validationStatus?: 'red' | 'yellow' | 'green' | null;
   hideLabelHtml?: boolean;
 }
@@ -49,6 +50,7 @@ export function AppSelect({
   searchable = true,
   needsConfirmation = false,
   onOpen,
+  onConfirm,
   validationStatus = null,
   hideLabelHtml = false,
 }: AppSelectProps) {
@@ -295,7 +297,7 @@ export function AppSelect({
     e.currentTarget.releasePointerCapture(e.pointerId);
   };
 
-  const triggerBg = variant === 'white' ? 'bg-white' : 'bg-gray-100';
+  const triggerBg = variant === 'white' ? 'bg-white' : variant === 'compact' ? 'bg-transparent border-transparent' : 'bg-gray-100';
   const showInputTrigger = isSearchable && !isMobile;
 
   let validationBorder = '';
@@ -485,107 +487,127 @@ export function AppSelect({
       {label && !hideLabelHtml && (
         <label
           htmlFor={selectId}
-          className="mb-1 block text-[10px] font-black uppercase tracking-wider text-gray-500"
+          className="block text-[10px] font-black uppercase tracking-wider text-gray-500 mb-1"
         >
           {label}
         </label>
       )}
-      <div className="relative">
-        {showInputTrigger ? (
-          <input
-            ref={triggerRef as React.RefObject<HTMLInputElement>}
-            id={selectId}
-            type="text"
-            disabled={disabled}
-            value={open ? searchQuery : (selected?.label ?? '')}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setIsTyping(true);
-              if (!open) setOpen(true);
-            }}
-            onFocus={() => {
-              if (!disabled) {
-                setOpen(true);
-                setSearchQuery(selected?.label ?? '');
-                setIsTyping(false);
-                setTimeout(() => {
-                  (triggerRef.current as HTMLInputElement | null)?.select();
-                }, 0);
-              }
-            }}
-            placeholder={placeholder}
-            className={`w-full min-w-[140px] rounded-xl border px-3 py-2 pr-10 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-60 font-semibold ${
-              open
-                ? 'border-primary ring-2 ring-primary/20'
-                : validationStatus
-                  ? validationBorder
-                  : needsConfirmation
-                    ? 'border-red-400 ring-2 ring-red-100'
-                    : `border-transparent ${triggerBg}`
-            }`}
-          />
-        ) : (
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1 min-w-0">
+          {showInputTrigger ? (
+            <input
+              ref={triggerRef as React.RefObject<HTMLInputElement>}
+              id={selectId}
+              type="text"
+              disabled={disabled}
+              value={open ? searchQuery : (selected?.label ?? '')}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setIsTyping(true);
+                if (!open) setOpen(true);
+              }}
+              onFocus={() => {
+                if (!disabled) {
+                  setOpen(true);
+                  setSearchQuery(selected?.label ?? '');
+                  setIsTyping(false);
+                  setTimeout(() => {
+                    (triggerRef.current as HTMLInputElement | null)?.select();
+                  }, 0);
+                }
+              }}
+              placeholder={placeholder}
+              className={`w-full min-w-[140px] rounded-xl border px-3 py-2 pr-10 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-60 font-semibold ${
+                open
+                  ? 'border-primary ring-2 ring-primary/20'
+                  : validationStatus
+                    ? validationBorder
+                    : needsConfirmation
+                      ? 'border-red-400 ring-2 ring-red-100'
+                      : `border-transparent ${triggerBg}`
+              }`}
+            />
+          ) : (
+            <button
+              ref={triggerRef as React.RefObject<HTMLButtonElement>}
+              id={selectId}
+              type="button"
+              disabled={disabled}
+              aria-haspopup="listbox"
+              aria-expanded={open}
+              onClick={() => {
+                if (!disabled) {
+                  setOpen((prev) => {
+                    const nextOpen = !prev;
+                    if (nextOpen) {
+                      setSearchQuery('');
+                      setIsTyping(false);
+                    }
+                    return nextOpen;
+                  });
+                }
+              }}
+              className={`flex w-full items-center justify-between gap-2 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-60 font-semibold ${
+                variant === 'compact'
+                  ? 'p-0 pr-6 text-xs text-on-background border-none'
+                  : 'min-w-[140px] rounded-xl border px-3 py-2 pr-10 text-sm'
+              } ${
+                open
+                  ? 'border-primary ring-2 ring-primary/20'
+                  : validationStatus
+                    ? validationBorder
+                    : needsConfirmation
+                      ? 'border-red-400 ring-2 ring-red-100'
+                      : variant === 'compact' ? 'border-transparent' : `border-transparent ${triggerBg}`
+              }`}
+            >
+              <span className={`block truncate whitespace-nowrap ${showPlaceholder ? 'text-gray-400 font-normal' : 'text-gray-900'}`}>
+                {displayLabel}
+              </span>
+            </button>
+          )}
           <button
-            ref={triggerRef as React.RefObject<HTMLButtonElement>}
-            id={selectId}
             type="button"
+            tabIndex={-1}
             disabled={disabled}
-            aria-haspopup="listbox"
-            aria-expanded={open}
-            onClick={() => {
-              if (!disabled) {
-                setOpen((prev) => {
-                  const nextOpen = !prev;
-                  if (nextOpen) {
-                    setSearchQuery('');
-                    setIsTyping(false);
-                  }
-                  return nextOpen;
-                });
+            onClick={(e) => {
+              e.stopPropagation();
+              if (open) {
+                close();
+              } else {
+                setOpen(true);
+                setSearchQuery(isMobile ? '' : (selected?.label ?? ''));
+                setIsTyping(false);
+                if (showInputTrigger) {
+                  (triggerRef.current as HTMLInputElement | null)?.focus();
+                } else {
+                  (triggerRef.current as HTMLButtonElement | null)?.focus();
+                }
               }
             }}
-            className={`flex w-full min-w-[140px] items-center justify-between gap-2 rounded-xl border px-3 py-2 pr-10 text-left text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-60 font-semibold ${
-              open
-                ? 'border-primary ring-2 ring-primary/20'
-                : validationStatus
-                  ? validationBorder
-                  : needsConfirmation
-                    ? 'border-red-400 ring-2 ring-red-100'
-                    : `border-transparent ${triggerBg}`
-            }`}
+            className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-gray-400 hover:text-gray-600 disabled:opacity-60"
           >
-            <span className={`block truncate whitespace-nowrap ${showPlaceholder ? 'text-gray-400 font-normal' : 'text-gray-900'}`}>
-              {displayLabel}
-            </span>
+            <ChevronDown
+              size={18}
+              className={`shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+              aria-hidden
+            />
           </button>
+        </div>
+
+        {needsConfirmation && onConfirm && (
+          <label className="flex items-center gap-1.5 cursor-pointer hover:bg-red-100/70 px-2.5 h-[38px] rounded-xl transition-colors group border border-red-200 bg-red-50/60 shrink-0 select-none">
+            <input 
+              type="checkbox" 
+              checked={false}
+              onChange={() => onConfirm()}
+              className="w-3.5 h-3.5 rounded border-red-300 text-red-500 focus:ring-red-500 focus:ring-offset-0 cursor-pointer"
+            />
+            <span className="text-[10px] font-bold uppercase tracking-wider text-red-600">
+              Confirm
+            </span>
+          </label>
         )}
-        <button
-          type="button"
-          tabIndex={-1}
-          disabled={disabled}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (open) {
-              close();
-            } else {
-              setOpen(true);
-              setSearchQuery(isMobile ? '' : (selected?.label ?? ''));
-              setIsTyping(false);
-              if (showInputTrigger) {
-                (triggerRef.current as HTMLInputElement | null)?.focus();
-              } else {
-                (triggerRef.current as HTMLButtonElement | null)?.focus();
-              }
-            }
-          }}
-          className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-gray-400 hover:text-gray-600 disabled:opacity-60"
-        >
-          <ChevronDown
-            size={18}
-            className={`shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
-            aria-hidden
-          />
-        </button>
       </div>
       {menu}
     </div>

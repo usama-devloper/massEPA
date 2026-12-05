@@ -10,7 +10,7 @@
       "displayName": "Demo Owner (alias)",
       "defaultFullName": "Jan de Vries",
       "defaultPhone": "06 12345678",
-      "defaultAddress": "Jaagmeent 175 1356 AR Almere",
+      "defaultAddress": "Jaagmeent 1 1356 AA Almere",
       "hints": ["beowner", "beown", "beowo", "owner", "owne", "own", "eigenaar"]
     },
     {
@@ -36,9 +36,18 @@
       ]
     },
     {
+      "email": "bolacaciahof1@test.com",
+      "password": "test1234",
+      "role": "Bewoner",
+      "displayName": "Bewoner Bolacaciahof 1",
+      "defaultFullName": "Bewoner Bolacaciahof 1",
+      "defaultAddress": "Bolacaciahof 1 1326 AL Almere",
+      "hints": ["bolacacia", "bolacaciahof", "bolacaciahof1", "1326al"]
+    },
+    {
       "email": "bidintern@test.com",
       "password": "test1234",
-      "role": "BID Intern",
+      "role": "Bewoner",
       "displayName": "Demo BID Intern",
       "hints": [
         "bid",

@@ -1,5 +1,5 @@
 // src/pages/InstallatiePage.tsx
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useMemo, useState, useRef, type Dispatch, type SetStateAction } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowLeft, Check, ChevronDown, ChevronUp, X, Home, AlertTriangle } from 'lucide-react';
 import { AppSelect } from '../components/common/AppSelect';
@@ -13,6 +13,7 @@ import { BackToTop } from '../components/common/BackToTop';
 import { StepContinueFooter } from '../components/common/StepContinueFooter';
 import { Toast } from '../components/common/Toast';
 import { Step, UserRole } from '../types';
+import { debouncedSyncInstallatie, syncInstallatieToAPI } from '../storage/bewonerAutoSync';
 import { useToast } from '../hooks/useToast';
 import { useLanguage } from '../context/LanguageContext';
 import { apiRequest } from '../services/api';
@@ -21,6 +22,7 @@ import {
   saveInstallatieToStorage,
   type InstallatieData,
   type InstallatieSectionId,
+  VENTILATION_OPWEKKER_OPTIONS,
 } from '../storage/installatieData';
 import {
   loadHouseDesignAlgemeenHints,
@@ -232,40 +234,16 @@ const INSTALLATIE_LOCATION_ORDER = [
 ] as const;
 
 function getInstallatieLocationOptions(houseDesignRooms: string[]): string[] {
-  const available = new Set<string>();
-  for (const room of houseDesignRooms) {
-    const location = HOUSE_DESIGN_TO_INSTALLATIE_LOCATION[room];
-    if (location) available.add(location);
-  }
-  return INSTALLATIE_LOCATION_ORDER.filter((loc) => available.has(loc));
+  return Array.from(new Set(houseDesignRooms));
 }
 
-function toLocationSelectOptions(locations: string[]): { value: string; label: string }[] {
+function toLocationSelectOptions(locations: string[], t?: any): { value: string; label: string }[] {
   return [
-    ...locations.map((loc) => ({ value: loc, label: loc })),
+    ...locations.map((loc) => ({ value: loc, label: t ? t(`upload.room.${loc}`) || loc : loc })),
+    { value: 'ADD_NEW_ROOM', label: t ? t('installatie.addNewRoomViaHouseDesign') || '+ Add new room' : '+ Add new room' },
     { value: ROOM_ANDERS, label: ROOM_ANDERS },
   ];
 }
-const VENTILATION_OPWEKKER_OPTIONS = [
-  'ClimaRad Classic Solution',
-  'ORCON MVS-15RH CO2B',
-  'BUVA BOXSTREAM 2',
-  'ZEHNDER Comfofan Silent R',
-  'STORK CMF E P RFZ',
-  'ITHO CVE ECOFAN 2 PE',
-  'Duco RoofFan',
-  'Zehnder MX110',
-  'ORCON MVS-10RH CO2',
-  'ORCON MVS 15P',
-  'ClimaRad Maxibox',
-  'STORK RPV 17',
-  'STORK RPM 19/24 P',
-  'ORCON MVS 7 14',
-  'ORCON MVP 3W',
-  'ORCON MVS 15 RHB CO2',
-  'Zehnder MXD 210 D ZMV',
-  'Anders',
-];
 
 const EMISSION_TYPES = ['Radiatoren', 'Luchtverwarming', 'Vloerverwarming'] as const;
 const CONTROL_TYPES = ['Regeling in hoofdvertrek', 'Centrale regeling met naregeling per vertrek', 'Individuele regeling per vertrek', 'Overige regeling'] as const;
@@ -396,6 +374,7 @@ export const InstallatiePage = ({
   
   // Solar panels state
   const [solarPanels, setSolarPanels] = useState<boolean | null>(savedData.solarPanels);
+  const [solarBrandAndType, setSolarBrandAndType] = useState<string>(savedData.solarBrandAndType || '');
   const [solarPanelCount, setSolarPanelCount] = useState<string>(savedData.solarPanelCount);
   const [solarTiltAngle, setSolarTiltAngle] = useState<string>(savedData.solarTiltAngle);
   const [solarIntegration, setSolarIntegration] = useState<string>(savedData.solarIntegration);
@@ -417,6 +396,8 @@ export const InstallatiePage = ({
   );
   const [coolingGeneratorType, setCoolingGeneratorType] = useState<string>(savedData.coolingGeneratorType);
   const [coolingEmissionSystem, setCoolingEmissionSystem] = useState<string>(savedData.coolingEmissionSystem);
+  const [coolingBrandAndType, setCoolingBrandAndType] = useState<string>(savedData.coolingBrandAndType || '');
+  const [coolingYearBuilt, setCoolingYearBuilt] = useState<string>(savedData.coolingYearBuilt || '');
 
   // Drop room picks that are no longer on House design
   useEffect(() => {
@@ -598,8 +579,51 @@ export const InstallatiePage = ({
     [coolRoomsByFloor],
   );
 
+  const isInitialMount = useRef(true);
+
   // Save data to storage whenever anything changes
   useEffect(() => {
+    if (isInitialMount.current) {
+      isInitialMount.current = false;
+      return;
+    }
+    const installData = {
+      selectedSections,
+      ventilationType,
+      ventilationCo2,
+      ventilationOpwekker,
+      otherVentilationOpwekker,
+      ventilatieSensors: ventilatieSensorsFlat,
+      ventilatieSensorsByFloor: ventSensorsByFloor,
+      otherVentilatieText,
+      heatingSystemType,
+      heatingLocation,
+      otherHeatingLocation,
+      emissionSystemType,
+      controlType,
+      heatingSameAsWater,
+      tapWaterGenerator,
+      tapWaterDevice,
+      tapWaterLocation,
+      tapWaterCustomLocation,
+      solarPanels,
+      solarPanelCount,
+      solarTiltAngle,
+      solarIntegration,
+      solarBrandAndType,
+      activeCooling,
+      coolingRooms: coolingRoomsFlat,
+      coolingRoomsByFloor: coolRoomsByFloor,
+      otherCoolingRoom,
+      coolingGeneratorType,
+      coolingEmissionSystem,
+      coolingBrandAndType,
+      coolingYearBuilt,
+    };
+    saveInstallatieToStorage(installData);
+    debouncedSyncInstallatie(installData);
+    return;
+    // legacy save call:
     saveInstallatieToStorage({
       selectedSections,
       ventilationType,
@@ -629,6 +653,8 @@ export const InstallatiePage = ({
       otherCoolingRoom,
       coolingGeneratorType,
       coolingEmissionSystem,
+      coolingBrandAndType,
+      coolingYearBuilt,
     });
   }, [
     selectedSections,
@@ -653,111 +679,153 @@ export const InstallatiePage = ({
     solarPanelCount,
     solarTiltAngle,
     solarIntegration,
+    solarBrandAndType,
     activeCooling,
     coolingRoomsFlat,
     coolRoomsByFloor,
     otherCoolingRoom,
     coolingGeneratorType,
     coolingEmissionSystem,
+    coolingBrandAndType,
+    coolingYearBuilt,
   ]);
 
+  const isHydratedRef = useRef(false);
+
+  // On mount, hydrate installations directly from server if local state is default
   useEffect(() => {
-    const syncInstallationsToAPI = async () => {
+    let cancelled = false;
+    const fetchInstallationsFromAPI = async () => {
       try {
         const audits = await apiRequest('/api/audits', { method: 'GET' });
-        if (Array.isArray(audits) && audits.length > 0) {
-          const activeAudit = audits[0];
-          const payload = {
-            verwarming: [{
-              heating_system_type: heatingSystemType,
-              heating_location: heatingLocation,
-              other_heating_location: otherHeatingLocation,
-              systeem: 'Individueel',
-              merk_type: heatingSystemType,
-              afgiftesysteem: emissionSystemType,
-              regeling: controlType
-            }],
-            ventilatie: [{
-              ventilation_type: ventilationType,
-              ventilation_co2: ventilationCo2 ? 'Ja' : 'Nee',
-              ventilatie_sensor_locations: JSON.stringify(ventSensorsByFloor),
-              other_ventilatie_text: otherVentilatieText,
-              systeem: ventilationType === 'mechanical' ? 'Mechanische ventilatie' : 'Natuurlijke ventilatie',
-              merk_type: ventilationOpwekker || otherVentilationOpwekker
-            }],
-            tapwater: [{
-              heating_same_as_water: heatingSameAsWater ? 'Ja' : 'Nee',
-              tap_water_generator: tapWaterGenerator,
-              tap_water_device: tapWaterDevice,
-              tap_water_location: tapWaterLocation,
-              tap_water_custom_location: tapWaterCustomLocation,
-              systeem: 'Individueel'
-            }],
-            koeling: [{
-              active_cooling: activeCooling ? 'Ja' : 'Nee',
-              cooling_locations: JSON.stringify(coolRoomsByFloor),
-              other_cooling_room: otherCoolingRoom,
-              cooling_generator_type: coolingGeneratorType,
-              cooling_emission_system: coolingEmissionSystem,
-              systeem: activeCooling ? 'Individueel' : 'Nee'
-            }],
-            zonnepanelen: [{
-              solar_panels: solarPanels ? 'Ja' : 'Nee',
-              solar_panel_count: solarPanelCount,
-              solar_tilt_angle: solarTiltAngle,
-              solar_integration: solarIntegration,
-              aantal: solarPanelCount,
-              hellingshook: solarTiltAngle,
-              bouwintegratie: solarIntegration
-            }]
-          };
+        if (Array.isArray(audits) && audits.length > 0 && !cancelled) {
+          const targetAuditId = localStorage.getItem('active_audit_id');
+          const activeAudit = (targetAuditId ? audits.find((a: any) => a.id === targetAuditId) : null) || audits[0];
+          const fullAudit = await apiRequest(`/api/audits/${activeAudit.id}`, { method: 'GET' });
+          if (!cancelled && fullAudit) {
+            const vArr = fullAudit.verwarming || [];
+            const ventArr = fullAudit.ventilatie || [];
+            const tapArr = fullAudit.tapwater || [];
+            const coolArr = fullAudit.koeling || [];
+            const solArr = fullAudit.zonnepanelen || [];
 
-          await apiRequest(`/api/audits/${activeAudit.id}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(payload),
-          });
+            let ownerInst: any = null;
+            if (fullAudit.owner_installations) {
+              if (typeof fullAudit.owner_installations === 'string') {
+                try { ownerInst = JSON.parse(fullAudit.owner_installations); } catch {}
+              } else if (typeof fullAudit.owner_installations === 'object') {
+                ownerInst = fullAudit.owner_installations;
+              }
+            }
+
+            const serverSections: InstallatieSectionId[] = [];
+            if (ownerInst?.selectedSections && Array.isArray(ownerInst.selectedSections)) {
+              for (const s of ownerInst.selectedSections) {
+                if (!serverSections.includes(s)) serverSections.push(s);
+              }
+            }
+            const instReset = Boolean(ownerInst?._reset);
+            if (!instReset && vArr.length > 0 && (vArr[0].heating_system_type || vArr[0].merk_type || vArr[0].systeem)) {
+              if (!serverSections.includes('heating')) serverSections.push('heating');
+            }
+            if (!instReset && ventArr.length > 0 && (ventArr[0].ventilation_type || ventArr[0].systeem || ventArr[0].merk_type)) {
+              if (!serverSections.includes('ventilation')) serverSections.push('ventilation');
+            }
+            if (!instReset && tapArr.length > 0 && (tapArr[0].tap_water_generator || tapArr[0].tap_water_device || (tapArr[0].heating_same_as_water !== null && tapArr[0].heating_same_as_water !== undefined && tapArr[0].heating_same_as_water !== '') || tapArr[0].merk_type || tapArr[0].systeem)) {
+              if (!serverSections.includes('tapwater')) serverSections.push('tapwater');
+            }
+            if (!instReset && coolArr.length > 0 && (coolArr[0].active_cooling === 'Ja' || coolArr[0].active_cooling === true || coolArr[0].merk_type)) {
+              if (!serverSections.includes('cooling')) serverSections.push('cooling');
+            }
+            if (!instReset && solArr.length > 0 && (solArr[0].solar_panels === 'Ja' || solArr[0].solar_panels === true || solArr[0].merk_type || solArr[0].aantal)) {
+              if (!serverSections.includes('solar')) serverSections.push('solar');
+            }
+
+            if (serverSections.length > 0) {
+              setSelectedSections(prev => Array.from(new Set([...prev, ...serverSections])));
+            }
+
+            if (vArr.length > 0 && (vArr[0].heating_system_type || vArr[0].merk_type || ownerInst?.heatingSystemType)) {
+              setHeatingSystemType(ownerInst?.heatingSystemType || vArr[0].heating_system_type || vArr[0].merk_type || '');
+              if (vArr[0].heating_location || ownerInst?.heatingLocation) setHeatingLocation(ownerInst?.heatingLocation || vArr[0].heating_location);
+              if (vArr[0].other_heating_location || ownerInst?.otherHeatingLocation) setOtherHeatingLocation(ownerInst?.otherHeatingLocation || vArr[0].other_heating_location);
+              if (vArr[0].afgiftesysteem || ownerInst?.emissionSystemType) setEmissionSystemType(ownerInst?.emissionSystemType || vArr[0].afgiftesysteem);
+              if (vArr[0].regeling || ownerInst?.controlType) setControlType(ownerInst?.controlType || vArr[0].regeling);
+            }
+            if (ventArr.length > 0 || ownerInst?.ventilationType) {
+              const resVentType = ownerInst?.ventilationType || ventArr[0]?.ventilation_type;
+              if (resVentType) setVentilationType(resVentType);
+              const resVentCo2 = ownerInst?.ventilationCo2 ?? ((ventArr[0]?.ventilation_co2 !== undefined && ventArr[0]?.ventilation_co2 !== null && ventArr[0]?.ventilation_co2 !== '') ? (ventArr[0].ventilation_co2 === 'Ja' || ventArr[0].ventilation_co2 === true) : null);
+              if (resVentCo2 !== null && resVentCo2 !== undefined) {
+                setVentilationCo2(resVentCo2);
+              }
+              const dbMerk = ownerInst?.ventilationOpwekker || ventArr[0]?.merk_type || '';
+              const dbOther = ownerInst?.otherVentilationOpwekker || ventArr[0]?.other_ventilatie_text || '';
+              if (dbMerk && VENTILATION_OPWEKKER_OPTIONS.includes(dbMerk as any) && dbMerk !== 'Anders') {
+                setVentilationOpwekker(dbMerk);
+                setOtherVentilationOpwekker('');
+              } else if (dbMerk || dbOther) {
+                setVentilationOpwekker('Anders');
+                setOtherVentilationOpwekker(dbOther || (dbMerk !== 'Anders' ? dbMerk : ''));
+              }
+              if (ownerInst?.otherVentilatieText || ventArr[0]?.other_ventilatie_text) setOtherVentilatieText(ownerInst?.otherVentilatieText || ventArr[0]?.other_ventilatie_text);
+              if (ventArr[0]?.ventilatie_sensor_locations) {
+                try { setVentSensorsByFloor(JSON.parse(ventArr[0].ventilatie_sensor_locations)); } catch {}
+              } else if (ownerInst?.ventilatieSensorsByFloor) {
+                setVentSensorsByFloor(ownerInst.ventilatieSensorsByFloor);
+              }
+            }
+            if (tapArr.length > 0 || ownerInst?.heatingSameAsWater !== undefined) {
+              const resTapSame = ownerInst?.heatingSameAsWater ?? (tapArr[0]?.heating_same_as_water ? (tapArr[0].heating_same_as_water === 'Ja' || tapArr[0].heating_same_as_water === true) : null);
+              if (resTapSame !== null && resTapSame !== undefined) setHeatingSameAsWater(resTapSame);
+              if (ownerInst?.tapWaterGenerator || tapArr[0]?.tap_water_generator) setTapWaterGenerator(ownerInst?.tapWaterGenerator || tapArr[0]?.tap_water_generator);
+              if (ownerInst?.tapWaterDevice || tapArr[0]?.tap_water_device) setTapWaterDevice(ownerInst?.tapWaterDevice || tapArr[0]?.tap_water_device);
+              if (ownerInst?.tapWaterLocation || tapArr[0]?.tap_water_location) setTapWaterLocation(ownerInst?.tapWaterLocation || tapArr[0]?.tap_water_location);
+              if (ownerInst?.tapWaterCustomLocation || tapArr[0]?.tap_water_custom_location) setTapWaterCustomLocation(ownerInst?.tapWaterCustomLocation || tapArr[0]?.tap_water_custom_location);
+            }
+            if (coolArr.length > 0 || ownerInst?.activeCooling !== undefined) {
+              const resCoolActive = ownerInst?.activeCooling ?? (coolArr[0]?.active_cooling ? (coolArr[0].active_cooling === 'Ja' || coolArr[0].active_cooling === true) : null);
+              if (resCoolActive !== null && resCoolActive !== undefined) setActiveCooling(resCoolActive);
+              if (ownerInst?.coolingGeneratorType || coolArr[0]?.cooling_generator_type) setCoolingGeneratorType(ownerInst?.coolingGeneratorType || coolArr[0]?.cooling_generator_type);
+              if (ownerInst?.coolingEmissionSystem || coolArr[0]?.cooling_emission_system) setCoolingEmissionSystem(ownerInst?.coolingEmissionSystem || coolArr[0]?.cooling_emission_system);
+              if (ownerInst?.otherCoolingRoom || coolArr[0]?.other_cooling_room) setOtherCoolingRoom(ownerInst?.otherCoolingRoom || coolArr[0]?.other_cooling_room);
+              if (ownerInst?.coolingBrandAndType || coolArr[0]?.merk_type) setCoolingBrandAndType(ownerInst?.coolingBrandAndType || coolArr[0]?.merk_type);
+              if (coolArr[0]?.cooling_locations) {
+                try { setCoolRoomsByFloor(JSON.parse(coolArr[0].cooling_locations)); } catch {}
+              } else if (ownerInst?.coolingRoomsByFloor) {
+                setCoolRoomsByFloor(ownerInst.coolingRoomsByFloor);
+              }
+            }
+            if (solArr.length > 0 || ownerInst?.solarPanels !== undefined) {
+              const resSolarActive = ownerInst?.solarPanels ?? (solArr[0]?.solar_panels ? (solArr[0].solar_panels === 'Ja' || solArr[0].solar_panels === true) : null);
+              if (resSolarActive !== null && resSolarActive !== undefined) setSolarPanels(resSolarActive);
+              const resSolarCount = ownerInst?.solarPanelCount || (solArr[0]?.solar_panel_count ? String(solArr[0].solar_panel_count) : '') || (solArr[0]?.aantal ? String(solArr[0].aantal) : '');
+              if (resSolarCount) setSolarPanelCount(resSolarCount);
+              const resSolarTilt = ownerInst?.solarTiltAngle || (solArr[0]?.solar_tilt_angle ? String(solArr[0].solar_tilt_angle) : '') || (solArr[0]?.hellingshook ? String(solArr[0].hellingshook) : '');
+              if (resSolarTilt) setSolarTiltAngle(resSolarTilt);
+              if (ownerInst?.solarIntegration || solArr[0]?.solar_integration || solArr[0]?.bouwintegratie) setSolarIntegration(ownerInst?.solarIntegration || solArr[0]?.solar_integration || solArr[0]?.bouwintegratie);
+              if (ownerInst?.solarBrandAndType || solArr[0]?.merk_en_type || solArr[0]?.merk_type) setSolarBrandAndType(ownerInst?.solarBrandAndType || solArr[0]?.merk_en_type || solArr[0]?.merk_type);
+            }
+          }
         }
       } catch (err) {
-        console.error('Failed to sync installation details to API:', err);
+        console.error('Failed to load installations on mount:', err);
+      } finally {
+        if (!cancelled) isHydratedRef.current = true;
       }
     };
+    void fetchInstallationsFromAPI();
+    return () => { cancelled = true; };
+  }, []);
 
-    const timer = setTimeout(syncInstallationsToAPI, 1500);
-    return () => clearTimeout(timer);
-  }, [
-    heatingSystemType,
-    heatingLocation,
-    otherHeatingLocation,
-    emissionSystemType,
-    controlType,
-    ventilationType,
-    ventilationCo2,
-    ventilationOpwekker,
-    otherVentilationOpwekker,
-    ventSensorsByFloor,
-    otherVentilatieText,
-    heatingSameAsWater,
-    tapWaterGenerator,
-    tapWaterDevice,
-    tapWaterLocation,
-    tapWaterCustomLocation,
-    activeCooling,
-    coolRoomsByFloor,
-    otherCoolingRoom,
-    coolingGeneratorType,
-    coolingEmissionSystem,
-    solarPanels,
-    solarPanelCount,
-    solarTiltAngle,
-    solarIntegration
-  ]);
+  useEffect(() => {
+    return () => {
+      void syncInstallatieToAPI();
+    };
+  }, []);
 
   const handleContinue = () => {
-    // Save before navigating
-    saveInstallatieToStorage({
+    const installData = {
       selectedSections,
       ventilationType,
       ventilationCo2,
@@ -780,13 +848,18 @@ export const InstallatiePage = ({
       solarPanelCount,
       solarTiltAngle,
       solarIntegration,
+      solarBrandAndType,
       activeCooling,
       coolingRooms: coolingRoomsFlat,
       coolingRoomsByFloor: coolRoomsByFloor,
       otherCoolingRoom,
       coolingGeneratorType,
       coolingEmissionSystem,
-    });
+      coolingBrandAndType,
+      coolingYearBuilt,
+    };
+    saveInstallatieToStorage(installData);
+    void syncInstallatieToAPI(installData);
     setCurrentStep(Step.PHOTO_CAPTURE);
   };
 
@@ -892,7 +965,44 @@ export const InstallatiePage = ({
         <BackToTop />
         
         <div className="app-shell-content">
-          <PageBackLink label={t('installatie.backToInsulation')} onClick={() => setCurrentStep(Step.INSULATION_DETAILS)} />
+          <PageBackLink label={t('installatie.backToInsulation')} onClick={() => {
+            const installData = {
+              selectedSections,
+              ventilationType,
+              ventilationCo2,
+              ventilationOpwekker,
+              otherVentilationOpwekker,
+              ventilatieSensors: ventilatieSensorsFlat,
+              ventilatieSensorsByFloor: ventSensorsByFloor,
+              otherVentilatieText,
+              heatingSystemType,
+              heatingLocation,
+              otherHeatingLocation,
+              emissionSystemType,
+              controlType,
+              heatingSameAsWater,
+              tapWaterGenerator,
+              tapWaterDevice,
+              tapWaterLocation,
+              tapWaterCustomLocation,
+              solarPanels,
+              solarPanelCount,
+              solarTiltAngle,
+              solarIntegration,
+              solarBrandAndType,
+              activeCooling,
+              coolingRooms: coolingRoomsFlat,
+              coolingRoomsByFloor: coolRoomsByFloor,
+              otherCoolingRoom,
+              coolingGeneratorType,
+              coolingEmissionSystem,
+              coolingBrandAndType,
+              coolingYearBuilt,
+            };
+            saveInstallatieToStorage(installData);
+            void syncInstallatieToAPI(installData);
+            setCurrentStep(Step.INSULATION_DETAILS);
+          }} />
 
           <header className="app-page-title text-center">
             <h1 className="font-display text-2xl sm:text-3xl font-black text-on-surface tracking-tighter">{t('installatie.title')}</h1>
@@ -1114,7 +1224,7 @@ export const InstallatiePage = ({
                                         className="px-4 py-2 border border-primary/20 text-primary hover:bg-primary/5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5"
                                       >
                                         <Home size={12} />
-                                        {t('upload.editRoomsButton') || 'Edit House Design Rooms'}
+                                        {t('upload.editRoomsButton') || 'Edit rooms'}
                                       </button>
                                     </div>
                                   </div>
@@ -1217,7 +1327,13 @@ export const InstallatiePage = ({
                               {heatingLocation !== 'Anders' ? (
                                 <AppSelect
                                   value={heatingLocation}
-                                  onChange={setHeatingLocation}
+                                  onChange={(val) => {
+                                    if (val === 'ADD_NEW_ROOM') {
+                                      setCurrentStep(Step.UPLOAD);
+                                    } else {
+                                      setHeatingLocation(val);
+                                    }
+                                  }}
                                   placeholder={t('installatie.selectLocation')}
                                   options={locationSelectOptions}
                                   searchable={true}
@@ -1401,7 +1517,13 @@ export const InstallatiePage = ({
                                 {tapWaterLocation !== 'Anders' ? (
                                   <AppSelect
                                     value={tapWaterLocation}
-                                    onChange={setTapWaterLocation}
+                                    onChange={(val) => {
+                                      if (val === 'ADD_NEW_ROOM') {
+                                        setCurrentStep(Step.UPLOAD);
+                                      } else {
+                                        setTapWaterLocation(val);
+                                      }
+                                    }}
                                     placeholder={t('installatie.selectLocation')}
                                     options={locationSelectOptions}
                                     searchable={true}
@@ -1534,6 +1656,19 @@ export const InstallatiePage = ({
 
                           {solarPanels === true && (
                             <div className="space-y-4 pt-4 border-t border-gray-100">
+                              <div>
+                                <label className="block text-[10px] font-black uppercase tracking-wider text-gray-500 mb-1">
+                                  {t('installatie.brandAndType', 'Brand & Type')}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={solarBrandAndType}
+                                  onChange={(e) => setSolarBrandAndType(e.target.value)}
+                                  placeholder={t('installatie.brandAndTypePlaceholder', 'e.g., SunPower Maxeon 3')}
+                                  className="w-full rounded-xl border border-gray-200 bg-white p-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                />
+                              </div>
+
                               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                                 {/* Number of Panels - No limit (max removed) */}
                                 <div>
@@ -1718,6 +1853,21 @@ export const InstallatiePage = ({
 
                               {activeCooling === true && (
                                 <div className="space-y-4 pt-4 border-t border-gray-100">
+                                  <div className="flex flex-col sm:flex-row gap-4">
+                                    <div className="flex-1">
+                                      <label className="block text-[10px] font-black uppercase tracking-wider text-gray-500 mb-2">
+                                        Brand & Type
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={coolingBrandAndType}
+                                        onChange={(e) => setCoolingBrandAndType(e.target.value)}
+                                        placeholder="Brand & Type"
+                                        className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-gray-50 text-sm font-medium text-gray-900 focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all outline-none"
+                                      />
+                                    </div>
+                                  </div>
+
                                   <div>
                                     <label className="block text-[10px] font-black uppercase tracking-wider text-gray-500 mb-2">
                                       {t('installatie.coolingRooms')}
@@ -1777,7 +1927,7 @@ export const InstallatiePage = ({
                                         className="px-4 py-2 border border-primary/20 text-primary hover:bg-primary/5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5"
                                       >
                                         <Home size={12} />
-                                        {t('upload.editRoomsButton') || 'Edit House Design Rooms'}
+                                        {t('upload.editRoomsButton') || 'Edit rooms'}
                                       </button>
                                     </div>
                                   </div>

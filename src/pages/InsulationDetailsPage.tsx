@@ -34,6 +34,7 @@ import {
   saveInsulationImagesToStorage,
   type InsulationImageFile,
 } from '../storage/insulationData';
+import { debouncedSyncInsulation, syncInsulationToAPI } from '../storage/bewonerAutoSync';
 import { filesToPersistedUploads, revokeFileUrlIfBlob } from '../utils/persistedFileUrl';
 import {
   MediaInstructionModal,
@@ -174,12 +175,107 @@ export const InsulationDetailsPage = ({
     let cancelled = false;
 
     const loadData = async () => {
-      // 1. Try fetching insulation photos from API
+      // 1. Try fetching insulation specs & photos from API
       try {
         const audits = await apiRequest('/api/audits', { method: 'GET' });
         if (cancelled) return;
         if (Array.isArray(audits) && audits.length > 0) {
-          const activeAudit = audits[0];
+          const targetAuditId = localStorage.getItem('active_audit_id');
+          const activeAudit = (targetAuditId ? audits.find((a: any) => a.id === targetAuditId) : null) || audits[0];
+
+          // Fetch full audit to guarantee insulation specs are up to date
+          try {
+            const fullAudit = await apiRequest(`/api/audits/${activeAudit.id}`, { method: 'GET' });
+            if (!cancelled) {
+              let ins: any = null;
+              if (fullAudit?.owner_insulation) {
+                if (typeof fullAudit.owner_insulation === 'string') {
+                  try { ins = JSON.parse(fullAudit.owner_insulation); } catch {}
+                } else if (typeof fullAudit.owner_insulation === 'object') {
+                  ins = fullAudit.owner_insulation;
+                }
+              }
+              if (!ins && fullAudit?.insulation) {
+                ins = fullAudit.insulation;
+              }
+
+              if (ins) {
+                if (ins.hasNewInsulation !== null && ins.hasNewInsulation !== undefined) {
+                  setHasNewInsulation(prev => (prev !== null && prev !== undefined) ? prev : ins.hasNewInsulation);
+                }
+                if (ins.doorIsolated !== null && ins.doorIsolated !== undefined) {
+                  setDoorIsolated(prev => (prev !== null && prev !== undefined) ? prev : ins.doorIsolated);
+                }
+
+                // Collect server categories from ins or constructies
+                const serverCats: string[] = [];
+                if (Array.isArray(ins.selectedCategories) && ins.selectedCategories.length > 0) {
+                  for (const sc of ins.selectedCategories) {
+                    if (!serverCats.includes(sc)) serverCats.push(sc);
+                  }
+                }
+                if (!ins?._reset && serverCats.length === 0 && Array.isArray(fullAudit.constructies)) {
+                  const catMap: Record<string, string> = {
+                    Gevel: 'Gevel isolatie',
+                    Vloer: 'Vloer isolatie',
+                    Dak: 'Dak isolatie',
+                    Paneel: 'Panelen isolatie',
+                  };
+                  for (const c of fullAudit.constructies) {
+                    const mappedCat = catMap[c.type];
+                    if (mappedCat && (c.isolatie === 'Ja' || (c.isolatie && c.isolatie !== 'Nee'))) {
+                      if (!serverCats.includes(mappedCat)) serverCats.push(mappedCat);
+                    }
+                  }
+                }
+
+                if (serverCats.length > 0) {
+                  setSelectedCategories(prev => {
+                    const merged = [...prev];
+                    for (const sc of serverCats) {
+                      if (!merged.includes(sc)) merged.push(sc);
+                    }
+                    return merged;
+                  });
+                }
+
+                if (ins.insulationSpecs && typeof ins.insulationSpecs === 'object') {
+                  setInsulationSpecs(prev => {
+                    const merged = { ...prev };
+                    for (const [k, v] of Object.entries(ins.insulationSpecs)) {
+                      if (v && typeof v === 'object') {
+                        const s = v as any;
+                        merged[k] = {
+                          ...merged[k],
+                          material: s.material || merged[k]?.material || '',
+                          customMaterial: s.customMaterial || merged[k]?.customMaterial || '',
+                          thickness: s.thickness || merged[k]?.thickness || '',
+                          yearBuilt: s.yearBuilt || merged[k]?.yearBuilt || '',
+                          brandAndType: s.brandAndType || s.customMaterial || merged[k]?.brandAndType || ''
+                        };
+                      }
+                    }
+                    const currentStored = loadInsulationFromStorage();
+                    const combinedCats = Array.from(new Set([
+                      ...(currentStored.selectedCategories || []),
+                      ...serverCats,
+                      ...selectedCategories
+                    ]));
+                    saveInsulationToStorage({
+                      insulationSpecs: merged,
+                      doorIsolated: ins.doorIsolated ?? currentStored.doorIsolated ?? null,
+                      hasNewInsulation: ins.hasNewInsulation ?? (combinedCats.length > 0 ? true : currentStored.hasNewInsulation),
+                      selectedCategories: combinedCats,
+                    });
+                    return merged;
+                  });
+                }
+              }
+            }
+          } catch (fullErr) {
+            console.warn('Failed to fetch full audit insulation:', fullErr);
+          }
+
           const photos = await apiRequest(`/api/audits/${activeAudit.id}/photos`, { method: 'GET' });
           if (cancelled) return;
           if (Array.isArray(photos)) {
@@ -232,44 +328,25 @@ export const InsulationDetailsPage = ({
     insulationImagesRef.current = insulationImages;
   }, [insulationImages]);
 
+  const isInitialMount = useRef(true);
+
   useEffect(() => {
+    if (isInitialMount.current) {
+      isInitialMount.current = false;
+      return;
+    }
     saveInsulationToStorage({
       insulationSpecs,
       doorIsolated,
       hasNewInsulation,
       selectedCategories,
     });
-  }, [insulationSpecs, doorIsolated, hasNewInsulation, selectedCategories]);
-
-  useEffect(() => {
-    const syncInsulationToAPI = async () => {
-      try {
-        const audits = await apiRequest('/api/audits', { method: 'GET' });
-        if (Array.isArray(audits) && audits.length > 0) {
-          const activeAudit = audits[0];
-          const payload = {
-            insulation: {
-              insulationSpecs,
-              doorIsolated,
-              hasNewInsulation,
-              selectedCategories,
-            }
-          };
-          await apiRequest(`/api/audits/${activeAudit.id}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(payload),
-          });
-        }
-      } catch (err) {
-        console.error('Failed to sync insulation details to API:', err);
-      }
-    };
-
-    const timer = setTimeout(syncInsulationToAPI, 1500);
-    return () => clearTimeout(timer);
+    debouncedSyncInsulation({
+      insulationSpecs,
+      doorIsolated,
+      hasNewInsulation,
+      selectedCategories,
+    });
   }, [insulationSpecs, doorIsolated, hasNewInsulation, selectedCategories]);
 
   useEffect(() => {
@@ -291,34 +368,10 @@ export const InsulationDetailsPage = ({
       if (imagesHydratedRef.current) {
         void saveInsulationImagesToStorage(insulationImagesRef.current);
       }
+      void syncInsulationToAPI();
     };
   }, []);
 
-  // SYNC: On page load, ensure categories with photos are selected when answer is YES
-  useEffect(() => {
-    if (hasNewInsulation === true) {
-      Object.entries(insulationImages).forEach(([category, images]) => {
-        if (images.length > 0) {
-          setSelectedCategories((prev) =>
-            prev.includes(category) ? prev : [...prev, category],
-          );
-        }
-      });
-    }
-  }, []); // Run only once on mount
-
-  // SYNC: Whenever photos are added, ensure that category is selected (when answer is YES)
-  useEffect(() => {
-    if (hasNewInsulation === true) {
-      Object.entries(insulationImages).forEach(([category, images]) => {
-        if (images.length > 0) {
-          setSelectedCategories((prev) =>
-            prev.includes(category) ? prev : [...prev, category],
-          );
-        }
-      });
-    }
-  }, [insulationImages, hasNewInsulation]);
 
   const toggleExpand = (category: string) => {
     // Only one section can be expanded at a time (accordion behavior)
@@ -467,7 +520,14 @@ export const InsulationDetailsPage = ({
 
     if (isSelected) {
       // Already selected → unselect AND remove all photos
-      toggleCategorySelection(category);
+      const updatedCategories = selectedCategories.filter((c) => c !== category);
+      setSelectedCategories(updatedCategories);
+
+      const updatedSpecs = {
+        ...insulationSpecs,
+        [category]: { material: '', customMaterial: '', thickness: '', yearBuilt: '', brandAndType: '' },
+      };
+      setInsulationSpecs(updatedSpecs);
 
       // Remove all images for this category
       const imagesToDelete = insulationImages[category] || [];
@@ -482,6 +542,20 @@ export const InsulationDetailsPage = ({
       }));
 
       setExpandedInsulation((prev) => (prev.includes(category) ? [] : prev));
+
+      saveInsulationToStorage({
+        insulationSpecs: updatedSpecs,
+        doorIsolated,
+        hasNewInsulation,
+        selectedCategories: updatedCategories,
+      });
+      void syncInsulationToAPI({
+        insulationSpecs: updatedSpecs,
+        doorIsolated,
+        hasNewInsulation,
+        selectedCategories: updatedCategories,
+      });
+
       showToast(`${insulationCategoryLabel(category as InsulationCategoryId, t)} deselected and photos removed`, 'success');
     } else {
       toggleCategorySelection(category);
@@ -624,6 +698,13 @@ export const InsulationDetailsPage = ({
     setInsulationSpecs(prev => ({
       ...prev,
       [category]: { ...prev[category], yearBuilt }
+    }));
+  };
+
+  const updateBrandAndType = (category: string, brandAndType: string) => {
+    setInsulationSpecs(prev => ({
+      ...prev,
+      [category]: { ...prev[category], brandAndType }
     }));
   };
 
@@ -817,24 +898,38 @@ export const InsulationDetailsPage = ({
                                   </p>
                                 )}
                               </div>
-                              {isSelected && (
-                                <div className="w-28 sm:w-40 shrink-0" onClick={(e) => e.stopPropagation()}>
-                                  <AppSelect
-                                    value={spec.yearBuilt || ''}
-                                    onChange={(v) => updateYearBuilt(category, v)}
-                                    placeholder={t('insulation.yearBuilt')}
-                                    options={yearOptions}
-                                    variant="white"
-                                    searchable={true}
-                                  />
-                                </div>
-                              )}
+
                             </div>
                           </div>
 
                           <div className="flex items-center gap-2">
                           </div>
                         </div>
+
+                        {isSelected && (
+                          <div className="mt-2 ml-10 mb-2 mr-5 flex flex-col sm:flex-row items-center gap-3" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex-1 w-full shrink-0">
+                              <input
+                                type="text"
+                                value={spec.brandAndType || ''}
+                                onChange={(e) => updateBrandAndType(category, e.target.value)}
+                                placeholder="Brand & Type"
+                                className="w-full h-10 px-3 py-2 bg-white border border-gray-300 rounded-lg text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all placeholder:text-on-surface-variant/40"
+                                onKeyDown={dismissKeyboardOnEnter}
+                              />
+                            </div>
+                            <div className="w-full sm:w-1/2 shrink-0">
+                              <AppSelect
+                                value={spec.yearBuilt || ''}
+                                onChange={(v) => updateYearBuilt(category, v)}
+                                placeholder={t('insulation.yearBuilt')}
+                                options={yearOptions}
+                                variant="white"
+                                searchable={true}
+                              />
+                            </div>
+                          </div>
+                        )}
 
                         {/* Thumbnail strip in collapsed view */}
                         {!isExpanded && images.length > 0 && (
@@ -1081,14 +1176,18 @@ export const InsulationDetailsPage = ({
         visible={isComplete}
         onClick={() => {
           void (async () => {
-            saveInsulationToStorage({
+            const currentData = {
               insulationSpecs,
               doorIsolated,
               hasNewInsulation,
               selectedCategories,
-            });
+            };
+            saveInsulationToStorage(currentData);
             try {
-              await saveInsulationImagesToStorage(insulationImages);
+              await Promise.allSettled([
+                syncInsulationToAPI(currentData),
+                saveInsulationImagesToStorage(insulationImages),
+              ]);
               setCurrentStep(Step.INSTALLATIE);
             } catch {
               showToast(t('upload.toast.storageQuotaFailed'), 'error');

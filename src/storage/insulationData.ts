@@ -10,6 +10,7 @@ export type InsulationSpec = {
   customMaterial: string;
   thickness: string;
   yearBuilt: string;
+  brandAndType: string;
 };
 
 export type InsulationImageFile = {
@@ -36,7 +37,7 @@ function resolveHasNewInsulation(
   }
   if (selectedCategories.length > 0) return true;
   const hasSpecs = Object.values(insulationSpecs).some(
-    (s) => s.material || s.customMaterial.trim() || s.thickness || s.yearBuilt,
+    (s) => s.material || s.customMaterial.trim() || s.thickness || s.yearBuilt || s.brandAndType,
   );
   if (hasSpecs) return true;
   return null;
@@ -44,10 +45,10 @@ function resolveHasNewInsulation(
 
 export function defaultInsulationSpecs(): Record<string, InsulationSpec> {
   return {
-    'Gevel isolatie': { material: '', customMaterial: '', thickness: '', yearBuilt: '' },
-    'Vloer isolatie': { material: '', customMaterial: '', thickness: '', yearBuilt: '' },
-    'Dak isolatie': { material: '', customMaterial: '', thickness: '', yearBuilt: '' },
-    'Panelen isolatie': { material: '', customMaterial: '', thickness: '', yearBuilt: '' },
+    'Gevel isolatie': { material: '', customMaterial: '', thickness: '', yearBuilt: '', brandAndType: '' },
+    'Vloer isolatie': { material: '', customMaterial: '', thickness: '', yearBuilt: '', brandAndType: '' },
+    'Dak isolatie': { material: '', customMaterial: '', thickness: '', yearBuilt: '', brandAndType: '' },
+    'Panelen isolatie': { material: '', customMaterial: '', thickness: '', yearBuilt: '', brandAndType: '' },
   };
 }
 
@@ -67,6 +68,7 @@ function mergeInsulationSpecs(
         ? spec.thickness.replace(/\s*mm$/i, '').trim()
         : '',
       yearBuilt: typeof spec.yearBuilt === 'string' ? spec.yearBuilt : '',
+      brandAndType: typeof spec.brandAndType === 'string' ? spec.brandAndType : '',
     };
   }
   return merged;
@@ -146,31 +148,44 @@ function loadInsulationImagesFromLocalStorage(): Record<string, InsulationImageF
   }
 }
 
+export function getInsulationImagesStorageKey(auditId?: string | null): string {
+  const aid = auditId || 
+    (typeof window !== 'undefined' ? (localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id')) : null);
+  if (aid && typeof aid === 'string' && aid.trim()) {
+    return `massEPA_insulation_images_${aid.trim()}`;
+  }
+  return INSULATION_IMAGES_STORAGE_KEY;
+}
+
 function hasAnyInsulationImages(images: Record<string, InsulationImageFile[]>): boolean {
   return Object.values(images).some((list) => list.length > 0);
 }
 
-export async function loadInsulationImagesFromStorage(): Promise<
+export async function loadInsulationImagesFromStorage(auditId?: string | null): Promise<
   Record<string, InsulationImageFile[]>
 > {
+  const key = getInsulationImagesStorageKey(auditId);
   try {
     const fromIdb = await idbGet<Record<string, InsulationImageFile[]>>(
-      INSULATION_IMAGES_STORAGE_KEY,
+      key,
     );
     if (fromIdb !== undefined) {
       return sanitizePersistedFileMap(fromIdb);
     }
 
-    const legacy = loadInsulationImagesFromLocalStorage();
-    if (hasAnyInsulationImages(legacy)) {
-      await idbPut(INSULATION_IMAGES_STORAGE_KEY, legacy);
-      try {
-        localStorage.removeItem(INSULATION_IMAGES_STORAGE_KEY);
-      } catch {
-        /* ignore */
+    if (key === INSULATION_IMAGES_STORAGE_KEY) {
+      const legacy = loadInsulationImagesFromLocalStorage();
+      if (hasAnyInsulationImages(legacy)) {
+        await idbPut(INSULATION_IMAGES_STORAGE_KEY, legacy);
+        try {
+          localStorage.removeItem(INSULATION_IMAGES_STORAGE_KEY);
+        } catch {
+          /* ignore */
+        }
       }
+      return legacy;
     }
-    return legacy;
+    return {};
   } catch {
     return {};
   }
@@ -178,7 +193,9 @@ export async function loadInsulationImagesFromStorage(): Promise<
 
 export async function saveInsulationImagesToStorage(
   images: Record<string, InsulationImageFile[]>,
+  auditId?: string | null,
 ): Promise<void> {
+  const key = getInsulationImagesStorageKey(auditId);
   const sanitized = sanitizePersistedFileMap(images);
-  await idbPut(INSULATION_IMAGES_STORAGE_KEY, sanitized);
+  await idbPut(key, sanitized);
 }

@@ -4,7 +4,7 @@ import { Image, Upload, Trash2, AlertCircle, X, ChevronLeft, ChevronRight, Check
 import { useLanguage } from '../../context/LanguageContext';
 import { AppSelectWithOptions } from '../../components/common/AppSelect';
 import { apiRequest } from '../../services/api';
-import { getPhotoDisplayUrl } from '../../utils/photoApiSync';
+import { getPhotoDisplayUrl, uploadPhotoToAPI } from '../../utils/photoApiSync';
 
 const ElementSelect: React.FC<any> = ({ className, ...props }) => {
   return (
@@ -53,7 +53,7 @@ export const PhotosView: React.FC<PhotosViewProps> = ({ data, onChange, onConstr
       try {
         if (data && data.id && !data.id.startsWith('cli_')) {
           const res = await apiRequest(`/api/audits/${data.id}/photos`, { method: 'GET' });
-          if (Array.isArray(res) && res.length > 0) {
+          if (Array.isArray(res)) {
             setPhotosList(res);
             return;
           }
@@ -321,49 +321,65 @@ export const PhotosView: React.FC<PhotosViewProps> = ({ data, onChange, onConstr
                 id="photos-bulk-img-uploader"
                 className="hidden"
                 accept="image/*"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const targetId = selectedElementId;
-                  if (!targetId) {
-                    alert(t('woningdossier.selectElementFirstAlert') || 'Selecteer eerst een element.');
-                    e.target.value = '';
-                    return;
-                  }
                   const file = e.target.files?.[0];
-                  if (file && onConstructieChange) {
-                    const reader = new FileReader();
-                    reader.onload = (re) => {
-                      const dataUrl = re.target?.result as string;
+                  if (!file) return;
+
+                  try {
+                    let category = 'Algemeen';
+                    let targetElement: any = null;
+                    if (targetId) {
+                      targetElement = (data.constructies || []).find(r => r.id === targetId);
+                      category = targetElement ? `[${targetElement.type}] ${targetElement.naam}` : 'Constructie';
+                    }
+                    const scope = targetId ? 'constructie' : 'general';
+
+                    const uploadedUrl = await uploadPhotoToAPI(file, scope, category, undefined, undefined, data.id);
+
+                    if (targetId && onConstructieChange) {
                       const updated = (data.constructies || []).map(r => {
                         if (r.id === targetId) {
                           return {
                             ...r,
-                            photoUrl: dataUrl,
+                            photoUrl: uploadedUrl,
                             photoTag: `[${r.type}] ${r.naam}`
                           };
                         }
                         return r;
                       });
                       onConstructieChange(updated);
-                      setSelectedElementId('');
-                      e.target.value = '';
-                    };
-                    reader.readAsDataURL(file);
+                    }
+
+                    setPhotosList(prev => [
+                      {
+                        id: `p_${Date.now()}`,
+                        audit_id: data.id,
+                        file_url: uploadedUrl,
+                        scope,
+                        category,
+                        created_at: new Date().toISOString()
+                      },
+                      ...prev
+                    ]);
+
+                    setSelectedElementId('');
+                    e.target.value = '';
+                    alert(targetId ? `Foto succesvol geüpload en gekoppeld aan [${targetElement?.type}] ${targetElement?.naam}!` : 'Foto succesvol geüpload naar dossier!');
+                  } catch (err: any) {
+                    console.error('Failed to upload photo:', err);
+                    alert(`Uploaden mislukt: ${err.message}`);
                   }
                 }}
               />
                <button 
                  type="button"
                  onClick={() => {
-                   const targetId = selectedElementId;
-                   if (!targetId) {
-                     alert(t('woningdossier.selectElementFirstAlert') || 'Selecteer eerst een element.');
-                     return;
-                   }
                    document.getElementById('photos-bulk-img-uploader')?.click();
                  }}
                  className="w-full py-2.5 bg-gray-50 hover:bg-primary/5 hover:border-primary/50 text-on-surface-variant/70 hover:text-primary font-bold border border-outline-variant/20 border-dashed rounded-xl text-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
                >
-                 <Image size={15} /> {t('woningdossier.selectAndUpload') || 'Selecteer bestand & upload'}
+                 <Image size={15} /> {selectedElementId ? (t('woningdossier.uploadAndTag') || 'Foto uploaden & koppelen') : (t('woningdossier.selectAndUpload') || 'Selecteer bestand & upload')}
                </button>
             </div>
           </div>
@@ -433,26 +449,40 @@ export const PhotosView: React.FC<PhotosViewProps> = ({ data, onChange, onConstr
                         id={`photos-indirect-${item.id}`} 
                         className="hidden" 
                         accept="image/*"
-                        onChange={(e) => {
+                        onChange={async (e) => {
                           const file = e.target.files?.[0];
-                          if (file && onConstructieChange) {
-                            const reader = new FileReader();
-                            reader.onload = (re) => {
-                              const dataUrl = re.target?.result as string;
+                          if (!file) return;
+                          try {
+                            const uploadedUrl = await uploadPhotoToAPI(file, 'constructie', `[${item.type}] ${item.naam}`, undefined, undefined, data.id);
+                            if (onConstructieChange) {
                               const updated = (data.constructies || []).map(r => {
                                 if (r.id === item.id) {
                                   return {
                                     ...r,
-                                    photoUrl: dataUrl,
+                                    photoUrl: uploadedUrl,
                                     photoTag: `[${r.type}] ${r.naam}`
                                   };
                                 }
                                 return r;
                               });
                               onConstructieChange(updated);
-                              e.target.value = '';
-                            };
-                            reader.readAsDataURL(file);
+                            }
+                            setPhotosList(prev => [
+                              {
+                                id: `p_${Date.now()}`,
+                                audit_id: data.id,
+                                file_url: uploadedUrl,
+                                scope: 'constructie',
+                                category: `[${item.type}] ${item.naam}`,
+                                created_at: new Date().toISOString()
+                              },
+                              ...prev
+                            ]);
+                            e.target.value = '';
+                            alert(`Foto succesvol geüpload voor ${item.naam}!`);
+                          } catch (err: any) {
+                            console.error('Failed to upload element photo:', err);
+                            alert(`Uploaden mislukt: ${err.message}`);
                           }
                         }}
                       />

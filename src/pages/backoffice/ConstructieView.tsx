@@ -17,6 +17,7 @@ import { GlobalPhotoSelectorModal } from '../../components/common/GlobalPhotoSel
 import { KozijnEditModal } from '../../components/common/KozijnEditModal';
 import { DataTable } from '../../components/common/DataTable';
 import { apiRequest, getPhotoDisplayUrl } from '../../services/api';
+import { uploadPhotoToAPI } from '../../utils/photoApiSync';
 
 // Extend the imported KozijnRow type to safely include custom dynamic properties
 interface KozijnRow extends BaseKozijnRow {
@@ -129,14 +130,14 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
       area: '0.00',
       dakType: activeTab === 'Dak' ? 'Hellend dak' : undefined,
     };
-    
+
     // Pre-populate default values
     if (activeTab === 'Deur' || activeTab === 'Raam' || activeTab === 'Paneel') {
       newRow.uWaarde = getCalculatedUValue(newRow);
     } else {
       newRow.rc = getCalculatedRcValue(newRow);
     }
-    
+
     setEditingRow(newRow);
   };
 
@@ -171,12 +172,23 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
 
   const handleSave = (updatedRow: ConstructionRow) => {
     let finalRow = { ...updatedRow };
-    const exists = allConstructies.some(r => r.id === finalRow.id);
-    if (exists) {
-      onChange(allConstructies.map(r => r.id === finalRow.id ? finalRow : r));
-    } else {
-      onChange([...allConstructies, finalRow]);
+    if (!finalRow.rc && (!finalRow.invoer || finalRow.invoer === 'Beslisschema')) {
+      finalRow.rc = getCalculatedRcValue(finalRow);
     }
+    if (!finalRow.uWaarde && (finalRow.type === 'Deur' || finalRow.type === 'Raam' || finalRow.type === 'Paneel')) {
+      if (!finalRow.invoer || finalRow.invoer === 'Beslisschema') {
+        finalRow.uWaarde = getCalculatedUValue(finalRow);
+      }
+    }
+    const targetId = String(finalRow.id || '').trim();
+    const exists = allConstructies.some(r => String(r.id || '').trim() === targetId);
+    let nextConstructies: ConstructionRow[];
+    if (exists && targetId) {
+      nextConstructies = allConstructies.map(r => String(r.id || '').trim() === targetId ? finalRow : r);
+    } else {
+      nextConstructies = [...allConstructies, finalRow];
+    }
+    onChange(nextConstructies);
     setEditingRow(null);
   };
 
@@ -220,6 +232,14 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
 
   const handleUpdateFlag = (row: ConstructionRow, val: 'red' | 'yellow' | 'green' | undefined) => {
     onChange(allConstructies.map(r => r.id === row.id ? { ...r, field_flags: val } : r));
+  };
+
+  const renderInsulationValue = (val?: string) => {
+    if (!val) return '-';
+    if (val === 'Ja' || val === 'Yes') return t('general.options.ja') || 'Ja';
+    if (val === 'Onbekend' || val === 'Unknown') return t('general.options.onbekend') || 'Onbekend';
+    if (val === 'Nee' || val === 'No') return t('general.options.nee') || 'Nee';
+    return val;
   };
 
   const currentRows = constructies.filter(r => r.type === activeTab);
@@ -365,10 +385,10 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
                   {activeTab === 'Deur' && (
                     <>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant">
-                        {row.isolatie === 'Ja' || row.isolatie === 'Yes' ? t('common.yes') : t('common.no')}
+                        {renderInsulationValue(row.isolatie)}
                       </td>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant/60 italic">
-                        {row.invoer === 'Beslisschema' ? <span className="text-on-surface-variant/30">—</span> : (row.merk || '-')}
+                        {row.merk || '-'}
                       </td>
                     </>
                   )}
@@ -378,7 +398,7 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant">{row.kozijn || '-'}</td>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant">{row.glas || '-'}</td>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant/60 italic">
-                        {row.invoer === 'Beslisschema' ? <span className="text-on-surface-variant/30">—</span> : (row.merk || '-')}
+                        {row.merk || '-'}
                       </td>
                       <td className="px-4 py-3.5 text-center font-semibold text-on-surface-variant font-mono">{row.uNiet || '-'}</td>
                       <td className="px-4 py-3.5 text-center font-semibold text-on-surface-variant font-mono">{row.uGren || '-'}</td>
@@ -389,10 +409,10 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
                   {activeTab === 'Paneel' && (
                     <>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant">
-                        {row.isolatie === 'Ja' || row.isolatie === 'Yes' ? t('common.yes') : t('common.no')}
+                        {renderInsulationValue(row.isolatie)}
                       </td>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant/60 italic">
-                        {row.invoer === 'Beslisschema' ? <span className="text-on-surface-variant/30">—</span> : (row.merk || '-')}
+                        {row.merk || '-'}
                       </td>
                       <td className="px-4 py-3.5 text-center font-semibold text-on-surface-variant font-mono">{row.dikte || '-'}</td>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant">{row.kozijn || '-'}</td>
@@ -402,42 +422,42 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
                   {activeTab === 'Gevel' && (
                     <>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant">
-                        {row.isolatie === 'Ja' || row.isolatie === 'Yes' ? t('common.yes') : t('common.no')}
+                        {renderInsulationValue(row.isolatie)}
                       </td>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant/60 italic">
-                        {row.invoer === 'Beslisschema' ? <span className="text-on-surface-variant/30">—</span> : (row.merk || '-')}
+                        {row.merk || '-'}
                       </td>
                       <td className="px-4 py-3.5 text-center font-semibold text-on-surface-variant font-mono">{row.dikte || '-'}</td>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant/60 italic">{row.bouwjaar || '-'}</td>
-                      <td className="px-4 py-3.5 text-center font-semibold text-on-surface-variant font-mono">{row.rc || '-'}</td>
+                      <td className="px-4 py-3.5 text-center font-semibold text-on-surface-variant font-mono">{row.rc || (row.invoer !== 'Kwaliteitsverklaring' ? getCalculatedRcValue(row) : '-')}</td>
                     </>
                   )}
 
                   {activeTab === 'Vloer' && (
                     <>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant">
-                        {row.isolatie === 'Ja' || row.isolatie === 'Yes' ? t('common.yes') : t('common.no')}
+                        {renderInsulationValue(row.isolatie)}
                       </td>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant/60 italic">
-                        {row.invoer === 'Beslisschema' ? <span className="text-on-surface-variant/30">—</span> : (row.merk || '-')}
+                        {row.merk || '-'}
                       </td>
                       <td className="px-4 py-3.5 text-center font-semibold text-on-surface-variant font-mono">{row.dikte || '-'}</td>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant/60 italic">{row.bouwjaar || '-'}</td>
-                      <td className="px-4 py-3.5 text-center font-semibold text-on-surface-variant font-mono">{row.rc || '-'}</td>
+                      <td className="px-4 py-3.5 text-center font-semibold text-on-surface-variant font-mono">{row.rc || (row.invoer !== 'Kwaliteitsverklaring' ? getCalculatedRcValue(row) : '-')}</td>
                     </>
                   )}
 
                   {activeTab === 'Dak' && (
                     <>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant">
-                        {row.isolatie === 'Ja' || row.isolatie === 'Yes' ? t('common.yes') : t('common.no')}
+                        {renderInsulationValue(row.isolatie)}
                       </td>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant/60 italic">
-                        {row.invoer === 'Beslisschema' ? <span className="text-on-surface-variant/30">—</span> : (row.merk || '-')}
+                        {row.merk || '-'}
                       </td>
                       <td className="px-4 py-3.5 text-center font-semibold text-on-surface-variant font-mono">{row.dikte || '-'}</td>
                       <td className="px-4 py-3.5 font-semibold text-on-surface-variant/60 italic">{row.bouwjaar || '-'}</td>
-                      <td className="px-4 py-3.5 text-center font-semibold text-on-surface-variant font-mono">{row.rc || '-'}</td>
+                      <td className="px-4 py-3.5 text-center font-semibold text-on-surface-variant font-mono">{row.rc || (row.invoer !== 'Kwaliteitsverklaring' ? getCalculatedRcValue(row) : '-')}</td>
                     </>
                   )}
 
@@ -575,18 +595,16 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
               </LocalSelect>
             </div>
 
-            {/* Merk & type (visible if invoer === 'Kwaliteitsverklaring') */}
-            {editingRow.invoer === 'Kwaliteitsverklaring' && (
-              <div className="animate-in fade-in duration-200">
-                <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('structural.brandAndType')}</label>
-                <AppInputField
-                  type="text"
-                  value={editingRow.merk || ''}
-                  onChange={(e) => setEditingRow({ ...editingRow, merk: e.target.value })}
-                  placeholder="Voer merk & type in..."
-                />
-              </div>
-            )}
+            {/* Merk & type */}
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('structural.brandAndType')}</label>
+              <AppInputField
+                type="text"
+                value={editingRow.merk || ''}
+                onChange={(e) => setEditingRow({ ...editingRow, merk: e.target.value })}
+                placeholder="Voer merk & type in..."
+              />
+            </div>
 
             {/* Kozijn type choice dropdown for Raam directly under Type */}
             {(editingRow.type === 'Raam' || editingRow.type === 'Paneel') && (
@@ -658,14 +676,27 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
             {/* Isolatie keuze */}
             {editingRow.type !== 'Raam' && (
               <div>
-                <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">Insulation present</label>
+                <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('structural.insulationPresent') || 'Insulation present'}</label>
                 <LocalSelect
-                  value={editingRow.isolatie || 'Nee'}
-                  onChange={(e: any) => setEditingRow({ ...editingRow, isolatie: e.target.value })}
+                  value={(() => {
+                    const iso = editingRow.isolatie;
+                    if (iso === 'Yes' || iso === 'Ja') return 'Ja';
+                    if (iso === 'Unknown' || iso === 'Onbekend') return 'Onbekend';
+                    return 'Nee';
+                  })()}
+                  onChange={(e: any) => {
+                    const val = e.target.value;
+                    const normalized = (val === 'Yes' || val === 'Ja') ? 'Ja' : ((val === 'Unknown' || val === 'Onbekend') ? 'Onbekend' : 'Nee');
+                    const updated = { ...editingRow, isolatie: normalized };
+                    if (!editingRow.rc && (!editingRow.invoer || editingRow.invoer === 'Beslisschema')) {
+                      updated.rc = getCalculatedRcValue(updated);
+                    }
+                    setEditingRow(updated);
+                  }}
                 >
-                  <option value="Ja">Ja</option>
-                  <option value="Nee">Nee</option>
-                  <option value="Onbekend">Onbekend</option>
+                  <option value="Ja">{t('general.options.ja', 'Ja')}</option>
+                  <option value="Nee">{t('general.options.nee', 'Nee')}</option>
+                  <option value="Onbekend">{t('general.options.onbekend', 'Onbekend')}</option>
                 </LocalSelect>
               </div>
             )}
@@ -677,7 +708,14 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
                 <AppInputField
                   type="number"
                   value={stripMm(editingRow.dikte)}
-                  onChange={(e) => setEditingRow({ ...editingRow, dikte: e.target.value })}
+                  onChange={(e) => {
+                    const newDikte = e.target.value;
+                    const updated = { ...editingRow, dikte: newDikte };
+                    if (!editingRow.rc && (!editingRow.invoer || editingRow.invoer === 'Beslisschema')) {
+                      updated.rc = getCalculatedRcValue(updated);
+                    }
+                    setEditingRow(updated);
+                  }}
                   placeholder="Dikte in mm, bijv. 80"
                 />
               </div>
@@ -872,12 +910,12 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
           const files = Array.from(e.target.files || []);
           if (files.length === 0 || !globalUploadContext) return;
           const { id, source } = globalUploadContext;
-          
+
           let targetPhotos: string[] = [];
           if (source === 'editingRow' && editingRow && editingRow.id === id) {
             targetPhotos = [...(editingRow.photos || []), ...(editingRow.photoUrl ? [editingRow.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i);
           }
-          
+
           const uploadPromises = files.map(async (file) => {
             try {
               const formData = new FormData();
@@ -897,7 +935,7 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
               return null;
             }
           });
-          
+
           const uploadedUrls = (await Promise.all(uploadPromises)).filter(Boolean) as string[];
           if (source === 'editingRow' && editingRow && editingRow.id === id) {
             const merged = [...targetPhotos, ...uploadedUrls];
@@ -943,46 +981,62 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !globalUploadContext) return;
-    
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const rawDataUrl = event.target?.result as string;
-      const img = new window.Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        let width = img.width;
-        let height = img.height;
-        const MAX_SIZE = 1200;
-        if (width > height && width > MAX_SIZE) {
-          height *= MAX_SIZE / width;
-          width = MAX_SIZE;
-        } else if (height > MAX_SIZE) {
-          width *= MAX_SIZE / height;
-          height = MAX_SIZE;
-        }
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
-        
-        const { id, source } = globalUploadContext;
-        if (source === 'table') {
-          onChange(kozijnen.map(r => r.id === id ? { ...r, photos: [...(r.photos || []), dataUrl].filter((p, i, arr) => arr.indexOf(p) === i), photoUrl: dataUrl } : r));
-        } else if (source === 'modal' && editingKozijn && editingKozijn.id === id) {
-          setEditingKozijn({
-            ...editingKozijn,
-            photos: [...(editingKozijn.photos || []), dataUrl].filter((p, i, arr) => arr.indexOf(p) === i),
-            photoUrl: dataUrl
-          });
-        }
+
+    try {
+      const serverUrl = await uploadPhotoToAPI(file, 'constructie', 'Kozijn', undefined, undefined, data?.id);
+      const { id, source } = globalUploadContext;
+      if (source === 'table') {
+        onChange(kozijnen.map(r => r.id === id ? { ...r, photos: [...(r.photos || []), serverUrl].filter((p, i, arr) => arr.indexOf(p) === i), photoUrl: serverUrl } : r));
+      } else if (source === 'modal' && editingKozijn && editingKozijn.id === id) {
+        setEditingKozijn({
+          ...editingKozijn,
+          photos: [...(editingKozijn.photos || []), serverUrl].filter((p, i, arr) => arr.indexOf(p) === i),
+          photoUrl: serverUrl
+        });
+      }
+    } catch (err: any) {
+      console.error('Failed to upload kozijn photo to server, falling back to local canvas:', err);
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const rawDataUrl = event.target?.result as string;
+        const img = new window.Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          let width = img.width;
+          let height = img.height;
+          const MAX_SIZE = 1200;
+          if (width > height && width > MAX_SIZE) {
+            height *= MAX_SIZE / width;
+            width = MAX_SIZE;
+          } else if (height > MAX_SIZE) {
+            width *= MAX_SIZE / height;
+            height = MAX_SIZE;
+          }
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+
+          const { id, source } = globalUploadContext;
+          if (source === 'table') {
+            onChange(kozijnen.map(r => r.id === id ? { ...r, photos: [...(r.photos || []), dataUrl].filter((p, i, arr) => arr.indexOf(p) === i), photoUrl: dataUrl } : r));
+          } else if (source === 'modal' && editingKozijn && editingKozijn.id === id) {
+            setEditingKozijn({
+              ...editingKozijn,
+              photos: [...(editingKozijn.photos || []), dataUrl].filter((p, i, arr) => arr.indexOf(p) === i),
+              photoUrl: dataUrl
+            });
+          }
+        };
+        img.src = rawDataUrl;
       };
-      img.src = rawDataUrl;
-    };
+      reader.readAsDataURL(file);
+    }
     reader.readAsDataURL(file);
     if (globalFileInputRef.current) {
       globalFileInputRef.current.value = '';
@@ -1003,30 +1057,59 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
   };
 
   const [flags, setFlags] = useState<Record<string, 'red' | 'yellow' | 'green' | null>>(() => {
-    try {
-      const saved = localStorage.getItem(`kozijn_flags_${data?.clientId || 'default'}`);
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
+    const initialFlags: Record<string, 'red' | 'yellow' | 'green' | null> = {};
+    if (Array.isArray(data?.kozijnen)) {
+      for (const k of data.kozijnen) {
+        if (k.id && k.field_flags) {
+          initialFlags[k.id] = k.field_flags as any;
+        }
+      }
     }
+    try {
+      const storageKey = `kozijn_flags_${data?.id || data?.clientId || 'default'}`;
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        Object.assign(initialFlags, JSON.parse(saved));
+      }
+    } catch {
+    }
+    return initialFlags;
   });
 
   useEffect(() => {
     try {
-      localStorage.setItem(`kozijn_flags_${data?.clientId || 'default'}`, JSON.stringify(flags));
+      const storageKey = `kozijn_flags_${data?.id || data?.clientId || 'default'}`;
+      localStorage.setItem(storageKey, JSON.stringify(flags));
     } catch (e) {
       console.error(e);
     }
-  }, [flags, data?.clientId]);
+  }, [flags, data?.id, data?.clientId]);
+
+  useEffect(() => {
+    if (Array.isArray(data?.kozijnen)) {
+      setFlags(prev => {
+        let changed = false;
+        const next = { ...prev };
+        for (const k of data.kozijnen) {
+          if (k.id && k.field_flags && next[k.id] !== k.field_flags) {
+            next[k.id] = k.field_flags as any;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+  }, [data?.kozijnen]);
 
   const toggleFlag = (fieldKey: string, status: 'red' | 'yellow' | 'green' | null) => {
-    setFlags(prev => {
-      const current = prev[fieldKey];
-      return {
-        ...prev,
-        [fieldKey]: current === status ? null : status
-      };
-    });
+    const targetRow = kozijnen.find(r => r.id === fieldKey);
+    const current = (flags[fieldKey] !== undefined ? flags[fieldKey] : targetRow?.field_flags) || null;
+    const nextStatus = current === status ? null : status;
+    setFlags(prev => ({
+      ...prev,
+      [fieldKey]: nextStatus
+    }));
+    onChange(kozijnen.map(r => r.id === fieldKey ? { ...r, field_flags: nextStatus || undefined } : r));
   };
 
   const getUniqueCopyName = (originalName: string, existingNames: string[], suffixFormat?: string) => {
@@ -1065,9 +1148,15 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
   };
 
   const handleSave = (row: KozijnRow) => {
-    const saved = { ...row };
+    const saved = {
+      ...row,
+      field_flags: row.field_flags || (row as any).flag || undefined
+    };
     const exists = kozijnen.some(r => r.id === saved.id);
     onChange(exists ? kozijnen.map(r => r.id === saved.id ? saved : r) : [...kozijnen, saved]);
+    if (saved.field_flags !== undefined) {
+      setFlags(prev => ({ ...prev, [saved.id]: (saved.field_flags as any) || null }));
+    }
     setEditingKozijn(null);
   };
 
@@ -1168,28 +1257,33 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
                       })()}
                     </DataTable.Cell>
                     <DataTable.Cell className="text-center w-24" onClick={e => e.stopPropagation()}>
-                      <div className="flex items-center gap-0.5 w-16 h-[12px] bg-slate-100 border border-slate-200 rounded-[4px] overflow-hidden p-[1px] gap-[1px] shadow-xs mx-auto">
-                        <button
-                          type="button"
-                          onClick={() => toggleFlag(row.id, 'red')}
-                          className={`h-full flex-1 rounded-[2.5px] transition-all duration-150 cursor-pointer ${flags[row.id] === 'red' ? 'bg-red-600 shadow-xs scale-y-110' : 'bg-red-100 hover:bg-red-200'}`}
-                          title="Action required / Missing"
-                        />
-                        <div className="w-[1px] h-full bg-slate-200" />
-                        <button
-                          type="button"
-                          onClick={() => toggleFlag(row.id, 'yellow')}
-                          className={`h-full flex-1 rounded-[1px] transition-all duration-150 cursor-pointer ${flags[row.id] === 'yellow' ? 'bg-amber-450 bg-amber-400 shadow-xs scale-y-110' : 'bg-amber-100 hover:bg-amber-250'}`}
-                          title="Under review / Warning"
-                        />
-                        <div className="w-[1px] h-full bg-slate-200" />
-                        <button
-                          type="button"
-                          onClick={() => toggleFlag(row.id, 'green')}
-                          className={`h-full flex-1 rounded-[2.5px] transition-all duration-150 cursor-pointer ${flags[row.id] === 'green' ? 'bg-green-600 shadow-xs scale-y-110' : 'bg-green-100 hover:bg-green-250'}`}
-                          title="Verified / Correct"
-                        />
-                      </div>
+                      {(() => {
+                        const currentFlag = (flags[row.id] !== undefined ? flags[row.id] : row.field_flags) || null;
+                        return (
+                          <div className="flex items-center gap-0.5 w-16 h-[12px] bg-slate-100 border border-slate-200 rounded-[4px] overflow-hidden p-[1px] gap-[1px] shadow-xs mx-auto">
+                            <button
+                              type="button"
+                              onClick={() => toggleFlag(row.id, 'red')}
+                              className={`h-full flex-1 rounded-[2.5px] transition-all duration-150 cursor-pointer ${currentFlag === 'red' ? 'bg-red-600 shadow-xs scale-y-110' : 'bg-red-100 hover:bg-red-200'}`}
+                              title="Action required / Missing"
+                            />
+                            <div className="w-[1px] h-full bg-slate-200" />
+                            <button
+                              type="button"
+                              onClick={() => toggleFlag(row.id, 'yellow')}
+                              className={`h-full flex-1 rounded-[1px] transition-all duration-150 cursor-pointer ${currentFlag === 'yellow' ? 'bg-amber-450 bg-amber-400 shadow-xs scale-y-110' : 'bg-amber-100 hover:bg-amber-250'}`}
+                              title="Under review / Warning"
+                            />
+                            <div className="w-[1px] h-full bg-slate-200" />
+                            <button
+                              type="button"
+                              onClick={() => toggleFlag(row.id, 'green')}
+                              className={`h-full flex-1 rounded-[2.5px] transition-all duration-150 cursor-pointer ${currentFlag === 'green' ? 'bg-green-600 shadow-xs scale-y-110' : 'bg-green-100 hover:bg-green-250'}`}
+                              title="Verified / Correct"
+                            />
+                          </div>
+                        );
+                      })()}
                     </DataTable.Cell>
                     <DataTable.Cell className="text-center w-16" onClick={e => e.stopPropagation()}>
                       <div className="flex items-center justify-center gap-1.5">
@@ -1245,7 +1339,7 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
           const { id, source } = globalUploadContext;
           const newPhotos = dataUrls || [];
           const newPhotoUrl = newPhotos.length > 0 ? newPhotos[0] : '';
-          
+
           if (source === 'table') {
             onChange(kozijnen.map(r => r.id === id ? { ...r, photos: newPhotos, photoUrl: newPhotoUrl } : r));
           } else if (source === 'modal' && editingKozijn && editingKozijn.id === id) {
@@ -1387,7 +1481,7 @@ export const OverstekView: React.FC<OverstekViewProps> = ({ data, onChange }) =>
           const { id, source } = globalUploadContext;
           const newPhotos = photoUrls || [];
           const newPhotoUrl = newPhotos.length > 0 ? newPhotos[0] : '';
-          
+
           const activeKozijn = kozijnen.find(r => r.id === id);
           const targetConstructieId = source === 'modal' && editingKozijn ? editingKozijn.constructieId : (activeKozijn ? activeKozijn.constructieId : undefined);
 
@@ -1395,7 +1489,7 @@ export const OverstekView: React.FC<OverstekViewProps> = ({ data, onChange }) =>
             const currentPhotosList = source === 'modal' && editingKozijn
               ? [...(editingKozijn.photos || []), ...(editingKozijn.photoUrl ? [editingKozijn.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i)
               : (activeKozijn ? [...(activeKozijn.photos || []), ...(activeKozijn.photoUrl ? [activeKozijn.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i) : []);
-            
+
             const newlySelected = newPhotos.filter(url => !currentPhotosList.includes(url));
             const unselected = currentPhotosList.filter(url => !newPhotos.includes(url));
 
@@ -1431,7 +1525,7 @@ export const OverstekView: React.FC<OverstekViewProps> = ({ data, onChange }) =>
               }
             }
           }
-          
+
           if (source === 'table') {
             onChange(kozijnen.map(r => r.id === id ? { ...r, photos: newPhotos, photoUrl: newPhotoUrl } : r));
           } else if (source === 'modal' && editingKozijn && editingKozijn.id === id) {
@@ -1455,7 +1549,7 @@ export const OverstekView: React.FC<OverstekViewProps> = ({ data, onChange }) =>
           const files = Array.from(e.target.files || []);
           if (files.length === 0 || !globalUploadContext) return;
           const { id, source } = globalUploadContext;
-          
+
           let targetPhotos: string[] = [];
           const activeKozijn = kozijnen.find(r => r.id === id);
           if (source === 'table' && activeKozijn) {
@@ -1463,7 +1557,7 @@ export const OverstekView: React.FC<OverstekViewProps> = ({ data, onChange }) =>
           } else if (source === 'modal' && editingKozijn && editingKozijn.id === id) {
             targetPhotos = [...(editingKozijn.photos || []), ...(editingKozijn.photoUrl ? [editingKozijn.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i);
           }
-          
+
           const uploadPromises = files.map(async (file) => {
             try {
               const formData = new FormData();
@@ -1484,7 +1578,7 @@ export const OverstekView: React.FC<OverstekViewProps> = ({ data, onChange }) =>
               return null;
             }
           });
-          
+
           const uploadedUrls = (await Promise.all(uploadPromises)).filter(Boolean) as string[];
           const merged = [...targetPhotos, ...uploadedUrls];
           if (source === 'table') {

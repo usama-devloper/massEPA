@@ -12,7 +12,7 @@ export const PHOTO_CAPTURE_ROOM_CATEGORIES: Record<string, string[]> = {
   MK: ['Heating system - merk & type', 'PV system - merk & type', 'Tapwater system - brand & type'],
   WC: ['Window', 'Ventilation grill', 'Heating system'],
   BERGING: ['General View'],
-  'TECHNICAL ROOM': ['General View'],
+  'TECHNICAL ROOM': ['General View', 'Installation'],
   WASRUIMTE: ['General View'],
   EETKAMER: ['Window', 'Heating system'],
   AANBOUW: ['General View'],

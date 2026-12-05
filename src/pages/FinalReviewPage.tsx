@@ -15,7 +15,7 @@ import { PageBackLink } from '../components/common/PageBackLink';
 import { Step, UserRole } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { idbGet } from '../storage/idbKv';
-import type { PhotoCaptureStoredData } from '../storage/photoCaptureData';
+import { loadPhotoCaptureFromStorage, type PhotoCaptureStoredData } from '../storage/photoCaptureData';
 import { buildAuditReviewItems } from '../utils/auditReviewItems';
 
 interface FinalReviewPageProps {
@@ -78,7 +78,7 @@ export function FinalReviewPage({
       setUploadedFilesCount(files ? files.length : 0);
     });
 
-    idbGet<PhotoCaptureStoredData>('massEPA_photos_v1').then((data) => {
+    loadPhotoCaptureFromStorage().then((data) => {
       if (cancelled) return;
       if (data) {
         setPhotoCaptureData(data);

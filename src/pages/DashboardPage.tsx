@@ -311,7 +311,12 @@ export function DashboardPage({
 
     void loadPhotoCaptureFromStorage().then((photoState) => {
       if (cancelled) return;
-      const stats = computePhotoCaptureProgress(photoState.exterior, photoState.interior);
+      const stats = computePhotoCaptureProgress(
+        photoState.exterior,
+        photoState.interior,
+        photoState.interiorDetails,
+        photoState.extraInteriorCategories,
+      );
       applyProgress({
         [Step.PHOTO_CAPTURE]: {
           progress: stats.progress,

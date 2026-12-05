@@ -49,6 +49,7 @@ const isSameDetails = (obj1: any, obj2: any) => {
     const str2 = val2 === null || val2 === undefined ? '' : String(val2);
     
     if (str1 !== str2) {
+      console.log(`[INSTALLATIONS] isSameDetails MISMATCH: key=${key}, val1="${str1}", val2="${str2}"`);
       return false;
     }
   }
@@ -64,7 +65,9 @@ interface InstallatieViewProps {
 
 const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isModal, onFieldEdit }) => {
   const { t, locale } = useLanguage();
-  const [view, setView] = useState<'overview' | 'detail' | 'table'>('overview');
+  const [view, setView] = useState<'overview' | 'detail' | 'table'>(() => {
+    return (localStorage.getItem('installatie_view_state') as any) || 'overview';
+  });
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
   const [lightboxPhotos, setLightboxPhotos] = useState<string[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState<number>(0);
@@ -485,10 +488,29 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
   useEffect(() => {
     localStorage.setItem('installatie_selected_category', selectedCategory);
   }, [selectedCategory]);
+  
+  useEffect(() => {
+    localStorage.setItem('installatie_view_state', view);
+  }, [view]);
   const [installations, setInstallations] = useState<any[]>(() => {
+    if (Array.isArray(data.allInstallations) && data.allInstallations.length > 0) {
+      return data.allInstallations;
+    }
+    const clientIdKey = data.id || 'default';
+    try {
+      const saved = localStorage.getItem(`mepa_installations_list_${clientIdKey}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    if (Array.isArray(data.allInstallations) && data.allInstallations.length > 0) {
+      return data.allInstallations;
+    }
     return [
       {
         id: '1',
+        activeCategories: ['Ventilatie', 'Verwarming', 'Tapwater'],
         ventilatieName: data.installations?.ventMerkType || '',
         verwarmingName: data.installations?.verwarmMerkType || '',
         tapwaterName: data.installations?.tapMerkType || '',
@@ -517,7 +539,8 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
       parentVentilatie,
       parentTapwater,
       parentKoeling,
-      parentZonnepanelen
+      parentZonnepanelen,
+      allInstallations: data.allInstallations
     });
 
     if (serialized === lastSerializedData.current) {
@@ -535,7 +558,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
       return; // Do not overwrite if parent arrays are all empty (e.g. local offline audit)
     }
 
-    const maxLen = Math.max(
+    const apiMaxLen = Math.max(
       parentVerwarming.length,
       parentVentilatie.length,
       parentTapwater.length,
@@ -544,7 +567,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
     );
 
     // Try to preserve any locally-saved installations (with custom ids) from localStorage
-    let savedListFromStorage: any[] = [];
+    let savedListFromStorage: any[] | null = null;
     try {
       const clientIdKey = data.id || 'default';
       const saved = localStorage.getItem(`mepa_installations_list_${clientIdKey}`);
@@ -556,31 +579,38 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
       // ignore
     }
 
+    const maxLen = savedListFromStorage !== null ? Math.max(savedListFromStorage.length, 1) : Math.max(apiMaxLen, 1);
+
     const loadedInstallationsList = [];
     for (let i = 0; i < maxLen; i++) {
       // Prefer preserving id from savedListFromStorage if available at same index
-      const savedAtIndex = savedListFromStorage[i];
+      const savedAtIndex = (savedListFromStorage || [])[i] || (Array.isArray(data.allInstallations) ? data.allInstallations[i] : undefined);
       const instId = savedAtIndex && savedAtIndex.id ? savedAtIndex.id : String(i + 1);
 
       const verw = parentVerwarming.find(x => String(x.installation_id) === String(instId))
         || (savedAtIndex?.dbVerwarmingId ? parentVerwarming.find(x => x.id === savedAtIndex.dbVerwarmingId) : null)
-        || (parentVerwarming[i] && !parentVerwarming[i].installation_id ? parentVerwarming[i] : {});
+        || parentVerwarming[i]
+        || {};
         
       const vent = parentVentilatie.find(x => String(x.installation_id) === String(instId))
         || (savedAtIndex?.dbVentilatieId ? parentVentilatie.find(x => x.id === savedAtIndex.dbVentilatieId) : null)
-        || (parentVentilatie[i] && !parentVentilatie[i].installation_id ? parentVentilatie[i] : {});
+        || parentVentilatie[i]
+        || {};
         
       const tap = parentTapwater.find(x => String(x.installation_id) === String(instId))
         || (savedAtIndex?.dbTapwaterId ? parentTapwater.find(x => x.id === savedAtIndex.dbTapwaterId) : null)
-        || (parentTapwater[i] && !parentTapwater[i].installation_id ? parentTapwater[i] : {});
+        || parentTapwater[i]
+        || {};
         
       const koel = parentKoeling.find(x => String(x.installation_id) === String(instId))
         || (savedAtIndex?.dbKoelingId ? parentKoeling.find(x => x.id === savedAtIndex.dbKoelingId) : null)
-        || (parentKoeling[i] && !parentKoeling[i].installation_id ? parentKoeling[i] : {});
+        || parentKoeling[i]
+        || {};
         
       const zon = parentZonnepanelen.find(x => String(x.installation_id) === String(instId))
         || (savedAtIndex?.dbZonnepanelenId ? parentZonnepanelen.find(x => x.id === savedAtIndex.dbZonnepanelenId) : null)
-        || (parentZonnepanelen[i] && !parentZonnepanelen[i].installation_id ? parentZonnepanelen[i] : {});
+        || parentZonnepanelen[i]
+        || {};
 
       const existingInst = installations.find(item => item.id === instId) || savedAtIndex;
       const existingDetails = existingInst ? existingInst.details : {};
@@ -600,6 +630,16 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
         dbTapwaterId: tap.id,
         dbKoelingId: koel.id,
         dbZonnepanelenId: zon.id,
+        activeCategories: (savedAtIndex && Array.isArray(savedAtIndex.activeCategories)) ? savedAtIndex.activeCategories : (() => {
+          const cats = ['Ventilatie', 'Verwarming', 'Tapwater'];
+          if (koel && (koel.id || koel.merk_type || (koel.systeem && koel.systeem !== 'Niet aanwezig') || koel.type_installatie || koel.type_toestel)) {
+            if (!cats.includes('Koeling')) cats.push('Koeling');
+          }
+          if (zon && (zon.id || zon.merk_type || zon.systeem || zon.aantal || zon.wattpiekvermogen || zon.type_toestel)) {
+            if (!cats.includes('Zonne-panelen')) cats.push('Zonne-panelen');
+          }
+          return cats;
+        })(),
         ventilatieName: vent.merk_type || '',
         verwarmingName: verw.merk_type || '',
         tapwaterName: tap.merk_type || '',
@@ -608,81 +648,81 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
         details: {
           ...filesObj,
           field_flags: verw.field_flags || vent.field_flags || tap.field_flags || koel.field_flags || zon.field_flags,
-          ventSysteem: vent.systeem,
-          ventMerkType: vent.merk_type,
-          ventSpecsBcrg: vent.specs_bcrg,
-          ventVentilatiesysteem: vent.ventilatiesysteem,
-          ventSubsysteem: vent.subsysteem,
-          ventLuchtdichtheid: existingDetails?.ventLuchtdichtheid ?? vent.luchtdichtheid,
-          ventVentilatoren: existingDetails?.ventVentilatoren ?? vent.ventilatoren,
-          ventFlowRate: existingDetails?.ventFlowRate ?? vent.flow_rate,
-          ventTypeVentilator: vent.type_ventilator,
-          ventCode: vent.code,
-          ventDemandControl: vent.demand_control,
-          ventIdentiekeSystemen: vent.identieke_systemen,
-          ventHrEfficiency: vent.hr_efficiency,
-          ventNomPower: vent.nom_power,
-          ventMotorType: vent.motor_type,
-          ventFabrication: vent.fabrication,
-          ventBypass: vent.bypass,
-          ventTypeToestel: vent.type_toestel,
+          ventSysteem: (existingDetails?.ventSysteem || vent.systeem) ?? '',
+          ventMerkType: (existingDetails?.ventMerkType || vent.merk_type) ?? '',
+          ventSpecsBcrg: (existingDetails?.ventSpecsBcrg || vent.specs_bcrg) ?? '',
+          ventVentilatiesysteem: (existingDetails?.ventVentilatiesysteem || vent.ventilatiesysteem) ?? '',
+          ventSubsysteem: (existingDetails?.ventSubsysteem || vent.subsysteem) ?? '',
+          ventLuchtdichtheid: (existingDetails?.ventLuchtdichtheid || vent.luchtdichtheid) ?? '',
+          ventVentilatoren: (existingDetails?.ventVentilatoren || vent.ventilatoren) ?? '',
+          ventFlowRate: (existingDetails?.ventFlowRate || vent.flow_rate) ?? '',
+          ventTypeVentilator: (existingDetails?.ventTypeVentilator || vent.type_ventilator) ?? '',
+          ventCode: (existingDetails?.ventCode || vent.code) ?? '',
+          ventDemandControl: (existingDetails?.ventDemandControl || vent.demand_control) ?? '',
+          ventIdentiekeSystemen: (existingDetails?.ventIdentiekeSystemen || vent.identieke_systemen) ?? '1',
+          ventHrEfficiency: (existingDetails?.ventHrEfficiency || vent.hr_efficiency) ?? '',
+          ventNomPower: (existingDetails?.ventNomPower || vent.nom_power) ?? '',
+          ventMotorType: (existingDetails?.ventMotorType || vent.motor_type) ?? '',
+          ventFabrication: (existingDetails?.ventFabrication || vent.fabrication) ?? '',
+          ventBypass: (existingDetails?.ventBypass || vent.bypass) ?? '',
+          ventTypeToestel: (existingDetails?.ventTypeToestel || vent.type_toestel) ?? '',
 
-          verwarmSysteem: verw.systeem,
-          verwarmMerkType: verw.merk_type,
-          verwarmSpecsBcrg: verw.specs_bcrg,
-          verwarmTypeopwekker: verw.type_opwekker,
-          verwarmTypeToestel: verw.type_toestel,
-          verwarmDistributiemedium: verw.distributiemedium,
-          verwarmWatertemprater: verw.water_temp,
-          verwarmAfgiftesysteem: verw.afgiftesysteem,
-          verwarmCode: verw.code,
-          verwarmRegeling: verw.regeling,
-          verwarmIdentiekeSystemen: verw.identieke_systemen,
-          verwarmDistributietype: verw.distributietype,
-          verwarmHrKlasse: verw.hr_klasse,
-          verwarmPower: verw.power,
-          verwarmWaterzijdigIngeeregeld: verw.waterzijdig_ingeregeld,
+          verwarmSysteem: (existingDetails?.verwarmSysteem || verw.systeem) ?? '',
+          verwarmMerkType: (existingDetails?.verwarmMerkType || verw.merk_type) ?? '',
+          verwarmSpecsBcrg: (existingDetails?.verwarmSpecsBcrg || verw.specs_bcrg) ?? '',
+          verwarmTypeopwekker: (existingDetails?.verwarmTypeopwekker || verw.type_opwekker) ?? '',
+          verwarmTypeToestel: (existingDetails?.verwarmTypeToestel || verw.type_toestel) ?? '',
+          verwarmDistributiemedium: (existingDetails?.verwarmDistributiemedium || verw.distributiemedium) ?? '',
+          verwarmWatertemprater: (existingDetails?.verwarmWatertemprater || verw.water_temp) ?? '',
+          verwarmAfgiftesysteem: (existingDetails?.verwarmAfgiftesysteem || verw.afgiftesysteem) ?? '',
+          verwarmCode: (existingDetails?.verwarmCode || verw.code) ?? '',
+          verwarmRegeling: (existingDetails?.verwarmRegeling || verw.regeling) ?? '',
+          verwarmIdentiekeSystemen: (existingDetails?.verwarmIdentiekeSystemen || verw.identieke_systemen) ?? '1',
+          verwarmDistributietype: (existingDetails?.verwarmDistributietype || verw.distributietype) ?? '',
+          verwarmHrKlasse: (existingDetails?.verwarmHrKlasse || verw.hr_klasse) ?? '',
+          verwarmPower: (existingDetails?.verwarmPower || verw.power) ?? '',
+          verwarmWaterzijdigIngeeregeld: (existingDetails?.verwarmWaterzijdigIngeeregeld || verw.waterzijdig_ingeregeld) ?? '',
 
-          tapSysteem: tap.systeem,
-          tapMerkType: tap.merk_type,
-          tapSpecsBcrg: tap.specs_bcrg,
-          tapTypeInstallatie: tap.type_installatie,
-          tapTypeOpwekker: tap.type_opwekker,
-          tapTypeToestel: tap.type_toestel,
-          tapCode: tap.code,
-          tapAfgifteKeuken: tap.afgifte_keuken,
-          tapAfgifteBadkamer: tap.afgifte_badkamer,
-          tapCirculatieleiding: tap.circulatieleiding,
-          tapDwtw: tap.dwtw,
-          tapIdentiekeSystemen: tap.identieke_systemen,
+          tapSysteem: (existingDetails?.tapSysteem || tap.systeem) ?? '',
+          tapMerkType: (existingDetails?.tapMerkType || tap.merk_type) ?? '',
+          tapSpecsBcrg: (existingDetails?.tapSpecsBcrg || tap.specs_bcrg) ?? '',
+          tapTypeInstallatie: (existingDetails?.tapTypeInstallatie || tap.type_installatie) ?? '',
+          tapTypeOpwekker: (existingDetails?.tapTypeOpwekker || tap.type_opwekker) ?? '',
+          tapTypeToestel: (existingDetails?.tapTypeToestel || tap.type_toestel) ?? '',
+          tapCode: (existingDetails?.tapCode || tap.code) ?? '',
+          tapAfgifteKeuken: (existingDetails?.tapAfgifteKeuken || tap.afgifte_keuken) ?? '',
+          tapAfgifteBadkamer: (existingDetails?.tapAfgifteBadkamer || tap.afgifte_badkamer) ?? '',
+          tapCirculatieleiding: (existingDetails?.tapCirculatieleiding || tap.circulatieleiding) ?? '',
+          tapDwtw: (existingDetails?.tapDwtw || tap.dwtw) ?? '',
+          tapIdentiekeSystemen: (existingDetails?.tapIdentiekeSystemen || tap.identieke_systemen) ?? '1',
 
-          koelSysteem: koel.systeem,
-          koelMerkType: koel.merk_type,
-          koelSpecsBcrg: koel.specs_bcrg,
-          koelTypeInstallatie: koel.type_installatie,
-          koelExpansie: koel.expansie,
-          koelCode: koel.code,
-          koelDistributiemedium: koel.distributiemedium,
-          koelWatertemprater: koel.water_temp,
-          koelAfgiftesysteem: koel.afgiftesysteem,
-          koelRegeling: koel.regeling,
-          koelIdentiekeSystemen: koel.identieke_systemen,
-          koelGeneratorsCount: koel.generators_count,
-          koelMainCirculationPump: koel.main_circulation_pump,
-          koelTypeToestel: koel.type_toestel,
+          koelSysteem: (existingDetails?.koelSysteem || koel.systeem) ?? '',
+          koelMerkType: (existingDetails?.koelMerkType || koel.merk_type) ?? '',
+          koelSpecsBcrg: (existingDetails?.koelSpecsBcrg || koel.specs_bcrg) ?? '',
+          koelTypeInstallatie: (existingDetails?.koelTypeInstallatie || koel.type_installatie) ?? '',
+          koelExpansie: (existingDetails?.koelExpansie || koel.expansie) ?? '',
+          koelCode: (existingDetails?.koelCode || koel.code) ?? '',
+          koelDistributiemedium: (existingDetails?.koelDistributiemedium || koel.distributiemedium) ?? '',
+          koelWatertemprater: (existingDetails?.koelWatertemprater || koel.water_temp) ?? '',
+          koelAfgiftesysteem: (existingDetails?.koelAfgiftesysteem || koel.afgiftesysteem) ?? '',
+          koelRegeling: (existingDetails?.koelRegeling || koel.regeling) ?? '',
+          koelIdentiekeSystemen: (existingDetails?.koelIdentiekeSystemen || koel.identieke_systemen) ?? '1',
+          koelGeneratorsCount: (existingDetails?.koelGeneratorsCount || koel.generators_count) ?? '',
+          koelMainCirculationPump: (existingDetails?.koelMainCirculationPump || koel.main_circulation_pump) ?? '',
+          koelTypeToestel: (existingDetails?.koelTypeToestel || koel.type_toestel) ?? '',
 
-          zonSysteem: zon.systeem,
-          zonMerkType: zon.merk_type,
-          zonSpecsBcrg: zon.specs_bcrg,
-          zonAantal: zon.aantal,
-          zonHellingshook: zon.hellingshook,
-          zonCode: zon.code,
-          zonOppPerPanelen: zon.opp_per_panelen,
-          zonWattpiekvermogen: zon.wattpiekvermogen,
-          zonBouwintegratie: zon.bouwintegratie,
-          zonIdentiekeSystemen: zon.identieke_systemen,
-          zonTypeToestel: zon.type_toestel,
-          zonOrientatie: zon.orientatie
+          zonSysteem: (existingDetails?.zonSysteem || zon.systeem) ?? '',
+          zonMerkType: (existingDetails?.zonMerkType || zon.merk_type) ?? '',
+          zonSpecsBcrg: (existingDetails?.zonSpecsBcrg || zon.specs_bcrg) ?? '',
+          zonAantal: (existingDetails?.zonAantal || (zon.aantal ? String(zon.aantal) : '')) ?? '',
+          zonHellingshook: (existingDetails?.zonHellingshook || (zon.hellingshook ? String(zon.hellingshook) : '')) ?? '',
+          zonCode: (existingDetails?.zonCode || zon.code) ?? '',
+          zonOppPerPanelen: (existingDetails?.zonOppPerPanelen || zon.opp_per_panelen) ?? '',
+          zonWattpiekvermogen: (existingDetails?.zonWattpiekvermogen || zon.wattpiekvermogen) ?? '',
+          zonBouwintegratie: (existingDetails?.zonBouwintegratie || zon.bouwintegratie) ?? '',
+          zonIdentiekeSystemen: (existingDetails?.zonIdentiekeSystemen || zon.identieke_systemen) ?? '1',
+          zonTypeToestel: (existingDetails?.zonTypeToestel || zon.type_toestel) ?? '',
+          zonOrientatie: (existingDetails?.zonOrientatie || zon.orientatie) ?? ''
         }
       });
     }
@@ -734,7 +774,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
       const targetId = savedActiveId || activeInstallatieId || '1';
       const activeInst = loadedInstallationsList.find(i => i.id === targetId) || loadedInstallationsList[0];
       if (activeInst && activeInst.details) {
-        originalOnChange(`installations.${targetId}`, activeInst.details);
+        // originalOnChange(`installations.${targetId}`, activeInst.details); // REMOVED TO PREVENT INFINITE LOOPS
       }
     }
   }, [
@@ -777,10 +817,10 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
           console.log('[INSTALLATIONS] activeInst.details vs data.installations same=', same);
           if (!same) {
             console.log('[INSTALLATIONS] notifying parent with installations', currentActiveId);
-            originalOnChange(`installations.${currentActiveId}`, activeInst.details);
+            // originalOnChange(`installations.${currentActiveId}`, activeInst.details); // REMOVED TO PREVENT INFINITE LOOPS
           }
         } catch (e) {
-          originalOnChange(`installations.${currentActiveId}`, activeInst.details);
+          // originalOnChange(`installations.${currentActiveId}`, activeInst.details); // REMOVED TO PREVENT INFINITE LOOPS
         }
       }
     }
@@ -843,36 +883,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
     data.installations?.ventVentilatoren ||
     'Nominaal vermogen';
 
-  useEffect(() => {
-    if (!data.installations) return;
-    // Determine which installation this data.installations belongs to.
-    // Always read the latest active ID from localStorage, because the user might have changed it in another tab (like Invoersheet)
-    const currentActiveId = localStorage.getItem('installatie_active_id_current') || localStorage.getItem('installatie_active_id') || '1';
-    const ownerId = currentActiveId;
 
-    setInstallations(prev => {
-      const target = prev.find(i => String(i.id) === String(ownerId));
-      if (target && isSameDetails(target.details, data.installations)) {
-        return prev;
-      }
-      const next = prev.map(inst => {
-        if (String(inst.id) === String(ownerId)) {
-          return {
-            ...inst,
-            ventilatieName: data.installations?.ventMerkType || inst.ventilatieName,
-            verwarmingName: data.installations?.verwarmMerkType || inst.verwarmingName,
-            tapwaterName: data.installations?.tapMerkType || inst.tapwaterName,
-            koelingName: data.installations?.koelMerkType || inst.koelingName,
-            zonneName: data.installations?.zonMerkType || inst.zonneName,
-            details: { ...data.installations }
-          };
-        }
-        return inst;
-      });
-      safeSaveInstallations(next);
-      return next;
-    });
-  }, [data.installations]);  // Removed activeInstallatieId - only sync when parent data actually changes
 
   const categories = [
     { id: 'Ventilatie', label: t('installations.ventilatie') },
@@ -882,6 +893,109 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
     { id: 'Zonne-panelen', label: t('installations.zonneEnergie') },
   ];
 
+  const activeCats = activeInst?.activeCategories ?? ['Ventilatie', 'Verwarming', 'Tapwater'];
+  const activeCategoriesList = categories.filter(c => activeCats.includes(c.id));
+  const availableCategoriesList = categories.filter(c => !activeCats.includes(c.id));
+
+  const handleAddCategory = (catId: string) => {
+    if (!activeInst) return;
+    const currentCats = activeInst.activeCategories ?? ['Ventilatie', 'Verwarming', 'Tapwater'];
+    if (!currentCats.includes(catId)) {
+      const defaultCatDetails: any = {
+        'Ventilatie': { ventSysteem: 'Mechanische afvoer', ventMerkType: '', ventSpecsBcrg: '', ventVentilatiesysteem: '', ventSubsysteem: '', ventLuchtdichtheid: '', ventVentilatoren: '', ventTypeVentilator: '', ventCode: '', ventIdentiekeSystemen: '1' },
+        'Verwarming': { verwarmSysteem: 'HR-Combiketel', verwarmMerkType: '', verwarmSpecsBcrg: '', verwarmTypeopwekker: '', verwarmTypeToestel: '', verwarmDistributiemedium: '', verwarmWatertemprater: '', verwarmAfgiftesysteem: '', verwarmCode: '', verwarmRegeling: '', verwarmIdentiekeSystemen: '1' },
+        'Tapwater': { tapSysteem: 'Gecombineerd met CV', tapMerkType: '', tapSpecsBcrg: '', tapTypeInstallatie: '', tapTypeOpwekker: '', tapTypeToestel: '', tapCode: '', tapAfgifteKeuken: '', tapAfgifteBadkamer: '', tapCirculatieleiding: '', tapDwtw: '', tapIdentiekeSystemen: '1' },
+        'Koeling': { koelSysteem: 'Niet aanwezig', koelMerkType: '', koelSpecsBcrg: '', koelTypeInstallatie: '', koelExpansie: '', koelCode: '', koelDistributiemedium: '', koelWatertemprater: '', koelAfgiftesysteem: '', koelRegeling: '', koelIdentiekeSystemen: '1' },
+        'Zonne-panelen': { zonSysteem: 'PV-panelen', zonMerkType: '', zonSpecsBcrg: '', zonAantal: '', zonHellingshook: '', zonCode: '', zonOppPerPanelen: '', zonWattpiekvermogen: '', zonBouwintegratie: '', zonTypeToestel: 'Individueel', zonIdentiekeSystemen: '1' }
+      };
+
+      const next = installations.map(i => {
+        if (String(i.id) === String(activeInstallatieId)) {
+          return {
+            ...i,
+            activeCategories: [...currentCats, catId],
+            details: { ...(i.details || {}), ...defaultCatDetails[catId] }
+          };
+        }
+        return i;
+      });
+      setInstallations(next);
+      safeSaveInstallations(next);
+      originalOnChange('allInstallations', next);
+
+      Object.keys(defaultCatDetails[catId]).forEach(k => {
+        originalOnChange(`installations.${activeInstallatieId}.${k}`, defaultCatDetails[catId][k]);
+      });
+    }
+    setSelectedCategory(catId);
+  };
+
+  const handleRemoveCategory = (catId: string) => {
+    const defaultBase = ['Ventilatie', 'Verwarming', 'Tapwater'];
+    const newList = installations.map(i => {
+      if (String(i.id) === String(activeInstallatieId)) {
+        const currentCats = i.activeCategories ?? defaultBase;
+        const filteredCats = currentCats.filter((c: string) => c !== catId);
+        const updatedDetails = { ...(i.details || {}) };
+        const updatedItem: any = {
+          ...i,
+          activeCategories: filteredCats,
+          details: updatedDetails
+        };
+
+        if (catId === 'Koeling') {
+          delete updatedItem.dbKoelingId;
+          updatedItem.koelingName = '';
+          Object.keys(updatedDetails).forEach(k => {
+            if (k.startsWith('koel') || k.toLowerCase().includes('koeling')) {
+              delete updatedDetails[k];
+            }
+          });
+        } else if (catId === 'Zonne-panelen' || catId === 'Zonnepanelen') {
+          delete updatedItem.dbZonnepanelenId;
+          updatedItem.zonneName = '';
+          Object.keys(updatedDetails).forEach(k => {
+            if (k.startsWith('zon') || k.toLowerCase().includes('zonne')) {
+              delete updatedDetails[k];
+            }
+          });
+        } else if (catId === 'Verwarming') {
+          delete updatedItem.dbVerwarmingId;
+          updatedItem.verwarmingName = '';
+          Object.keys(updatedDetails).forEach(k => {
+            if (k.startsWith('verwarm')) delete updatedDetails[k];
+          });
+        } else if (catId === 'Ventilatie') {
+          delete updatedItem.dbVentilatieId;
+          updatedItem.ventilatieName = '';
+          Object.keys(updatedDetails).forEach(k => {
+            if (k.startsWith('vent')) delete updatedDetails[k];
+          });
+        } else if (catId === 'Tapwater') {
+          delete updatedItem.dbTapwaterId;
+          updatedItem.tapwaterName = '';
+          Object.keys(updatedDetails).forEach(k => {
+            if (k.startsWith('tap')) delete updatedDetails[k];
+          });
+        }
+
+        return updatedItem;
+      }
+      return i;
+    });
+    
+    safeSaveInstallations(newList);
+    originalOnChange('allInstallations', newList);
+    originalOnChange('installations', newList);
+    setInstallations(newList);
+
+    if (selectedCategory === catId) {
+      const currentCats = activeInst?.activeCategories ?? defaultBase;
+      const remainingCats = currentCats.filter((c: string) => c !== catId);
+      setSelectedCategory(remainingCats.length > 0 ? remainingCats[0] : '');
+    }
+  };
+
   const toggleExpand = (id: string) => {
     setExpandedInstIds(prev => ({ ...prev, [id]: !prev[id] }));
   };
@@ -890,6 +1004,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
     const newId = Date.now().toString();
     const newInst = {
       id: newId,
+      activeCategories: ['Ventilatie', 'Verwarming', 'Tapwater'],
       ventilatieName: '',
       verwarmingName: '',
       tapwaterName: '',
@@ -954,25 +1069,32 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
         tapIdentiekeSystemen: '1',
         koelIdentiekeSystemen: '1',
         verwarmIdentiekeSystemen: '1',
-        zonIdentiekeSystemen: '1'
+        zonIdentiekeSystemen: '1',
+        _isNewDefaultPlaceholder: true
       }
     };
     lastChildUpdateRef.current = Date.now();
     setInstallations(prev => {
       const next = [...prev, newInst];
       safeSaveInstallations(next);
+      originalOnChange('allInstallations', next);
       return next;
     });
     // Make the new installation active and propagate its details to parent data
     dataInstallationsOwnerIdRef.current = newId;
     setActiveInstallatieId(newId);
+    localStorage.setItem('installatie_active_id_current', newId);
     setExpandedInstIds(prev => ({ ...prev, [newId]: true }));
+    console.log('[INSTALLATIONS] handleAddInstallatie: Creating newId=', newId);
     try {
       // propagate to parent with explicit installation id so BackOfficePortal applies to this id
+      console.log('[INSTALLATIONS] handleAddInstallatie: Triggering originalOnChange installations.', newId);
       originalOnChange(`installations.${newId}`, newInst.details);
     } catch (e) {
+      console.error('[INSTALLATIONS] handleAddInstallatie Error:', e);
       // originalOnChange may be initialized later in render cycle; ignore if not yet available
     }
+    setView('detail');
   };
 
   const getUniqueCopyName = (originalName: string, existingNames: string[]) => {
@@ -1037,15 +1159,86 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
       setInstallations(prev => {
         const next = [...prev, newInst];
         safeSaveInstallations(next);
+        originalOnChange('allInstallations', next);
         return next;
       });
     }
   };
 
   const handleDeleteInstallatie = (id: string) => {
-    if (installations.length > 1) {
-      setDeleteConfirmId(id);
+    setDeleteConfirmId(id);
+  };
+
+  const handleClearCategory = (category: string) => {
+    if (!activeInstallatieId) return;
+    
+    let prefix = '';
+    if (category === 'Ventilatie') prefix = 'vent';
+    else if (category === 'Verwarming') prefix = 'verwarm';
+    else if (category === 'Tapwater') prefix = 'tap';
+    else if (category === 'Koeling') prefix = 'koel';
+    else if (category === 'Zonne-panelen') prefix = 'zon';
+
+    if (!prefix) return;
+
+    const clearedFields: Record<string, any> = {};
+    const currentInst = installations.find(i => String(i.id) === String(activeInstallatieId));
+    // Merge keys from both local details and parent data so we clear EVERYTHING
+    const allKeys = new Set([
+      ...(currentInst?.details ? Object.keys(currentInst.details) : []),
+      ...(data?.installations ? Object.keys(data.installations) : [])
+    ]);
+    
+    allKeys.forEach(k => {
+       if (k.startsWith(prefix)) {
+         clearedFields[k] = '';
+       }
+    });
+
+    if (category === 'Ventilatie') {
+      clearedFields.ventSysteem = 'Mechanische afvoer';
+      clearedFields.ventTypeToestel = 'Individueel';
+      clearedFields.ventIdentiekeSystemen = '1';
+    } else if (category === 'Verwarming') {
+      clearedFields.verwarmSysteem = 'HR-Combiketel';
+      clearedFields.verwarmTypeopwekker = 'Gasgestookte ketel';
+      clearedFields.verwarmTypeToestel = 'Individueel';
+      clearedFields.verwarmIdentiekeSystemen = '1';
+    } else if (category === 'Tapwater') {
+      clearedFields.tapSysteem = 'Gecombineerd met CV';
+      clearedFields.tapTypeInstallatie = 'Individueel';
+      clearedFields.tapTypeOpwekker = 'Compleet toestel';
+      clearedFields.tapIdentiekeSystemen = '1';
+    } else if (category === 'Koeling') {
+      clearedFields.koelSysteem = 'Geen';
+      clearedFields.koelTypeInstallatie = 'Individueel';
+      clearedFields.koelIdentiekeSystemen = '1';
+    } else if (category === 'Zonne-panelen') {
+      clearedFields.zonSysteem = 'PV-panelen';
+      clearedFields.zonTypeToestel = 'Individueel';
+      clearedFields.zonIdentiekeSystemen = '1';
     }
+
+    setInstallations(prev => {
+      const updatedList = prev.map(inst => {
+        if (String(inst.id) === String(activeInstallatieId)) {
+          return {
+            ...inst,
+            details: {
+              ...(inst.details || {}),
+              ...clearedFields
+            }
+          };
+        }
+        return inst;
+      });
+      safeSaveInstallations(updatedList);
+      return updatedList;
+    });
+
+    Object.entries(clearedFields).forEach(([key, val]) => {
+      originalOnChange(`installations.${activeInstallatieId}.${key}`, val);
+    });
   };
 
   const executeDelete = (id: string) => {
@@ -1054,25 +1247,30 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
     setIsDeleting(true);
     
     setTimeout(() => {
-      setInstallations(prev => {
-        const next = prev.filter(inst => String(inst.id) !== String(id));
-        safeSaveInstallations(next);
-        const nextActiveId = String(activeInstallatieId) === String(id) ? next[0]?.id : activeInstallatieId;
-        if (nextActiveId) {
-          setActiveInstallatieId(String(nextActiveId));
-          localStorage.setItem('installatie_active_id_current', String(nextActiveId));
-        }
-        return next;
-      });
+      const next = installations.filter(inst => String(inst.id) !== String(id));
+      safeSaveInstallations(next);
+      originalOnChange('allInstallations', next);
+      
+      const nextActiveId = String(activeInstallatieId) === String(id) ? next[0]?.id : activeInstallatieId;
+      if (nextActiveId) {
+        setActiveInstallatieId(String(nextActiveId));
+        localStorage.setItem('installatie_active_id_current', String(nextActiveId));
+      }
+      
+      setInstallations(next);
       setFlags(prev => {
-        const next = { ...prev };
-        Object.keys(next).forEach(key => {
+        const nextFlags = { ...prev };
+        Object.keys(nextFlags).forEach(key => {
           if (key.startsWith(`${id}_`)) {
-            delete next[key];
+            delete nextFlags[key];
           }
         });
-        return next;
+        return nextFlags;
       });
+      // If we just deleted the last one, go back to overview
+      if (installations.length <= 1) {
+        setView('overview');
+      }
       // Send detailed delete payload with category info
       originalOnChange('installations.__delete__', { id, category: selectedCategory });
       setIsDeleting(false);
@@ -1085,12 +1283,14 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
 
 
   const getFullName = (inst: any) => {
-    const vent = inst.ventilatieName || t('installations.ventilatie');
-    const verw = inst.verwarmingName || t('installations.verwarming');
-    const tap = inst.tapwaterName || t('installations.tapwaterLabel');
-    const koel = inst.koelingName || t('installations.koeling');
-    const zon = inst.zonneName || t('installations.zonneEnergie');
-    return `${vent}_${verw}_${tap}_${koel}_${zon}`;
+    const activeCats = inst.activeCategories || ['Ventilatie', 'Verwarming', 'Tapwater'];
+    const parts: string[] = [];
+    if (activeCats.includes('Ventilatie')) parts.push(inst.ventilatieName || t('installations.ventilatie'));
+    if (activeCats.includes('Verwarming')) parts.push(inst.verwarmingName || t('installations.verwarming'));
+    if (activeCats.includes('Tapwater')) parts.push(inst.tapwaterName || t('installations.tapwaterLabel'));
+    if (activeCats.includes('Koeling')) parts.push(inst.koelingName || t('installations.koeling'));
+    if (activeCats.includes('Zonne-panelen')) parts.push(inst.zonneName || t('installations.zonneEnergie'));
+    return parts.length > 0 ? parts.join('_') : 'Empty_Installation';
   };
 
   const handleFieldChange = (path: string, val: any) => {
@@ -1352,56 +1552,140 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
                         className="overflow-hidden"
                       >
                         <div className="space-y-2 mt-1">
-                          {/* Ventilation */}
-                          <div className="p-2 bg-gray-50 rounded-xl">
+                          {(() => {
+                            const rawCats = inst.activeCategories ?? ['Ventilatie', 'Verwarming', 'Tapwater'];
+                            const overviewCats = [...rawCats];
+                            const hasKoelData = Boolean(
+                              inst.details?.koelMerkType ||
+                              (inst.details?.koelSysteem && inst.details.koelSysteem !== 'Niet aanwezig') ||
+                              inst.details?.koelTypeInstallatie ||
+                              (inst.koelingName && !inst.koelingName.toLowerCase().startsWith('koeling systeem'))
+                            );
+                            if (hasKoelData && !overviewCats.includes('Koeling')) {
+                              overviewCats.push('Koeling');
+                            }
+                            const hasZonData = Boolean(
+                              inst.details?.zonMerkType ||
+                              inst.details?.zonAantal ||
+                              (inst.details?.zonSysteem && inst.details.zonSysteem !== 'Niet aanwezig') ||
+                              (inst.zonneName && !inst.zonneName.toLowerCase().startsWith('solar systeem'))
+                            );
+                            if (hasZonData && !overviewCats.includes('Zonne-panelen')) {
+                              overviewCats.push('Zonne-panelen');
+                            }
+                            return (
+                              <>
+                                {/* Ventilation */}
+                                {overviewCats.includes('Ventilatie') && (
+                                <div className="p-2 bg-gray-50 rounded-xl">
                             <div className="flex justify-between items-center mb-1">
                               <span className="text-[11px] text-on-surface-variant font-black uppercase tracking-wider">{t('installations.ventilatie')}</span>
                               <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">{inst.details?.ventSysteem || 'Mechanische afvoer'}</span>
                             </div>
                             <div className="pl-1 text-[11px] text-on-surface-variant/70 font-semibold">
-                              <div>{t('installations.brand')}: <span className="ml-1 font-bold text-on-surface-variant">{inst.details?.ventMerkType || t('general.options.onbekend')}</span></div>
+                              <div>{t('installations.brand')}: <span className="ml-1 font-bold text-on-surface-variant">{inst.details?.ventMerkType || inst.ventilatieName || t('general.options.onbekend')}</span></div>
                             </div>
                           </div>
+                          )}
                           {/* Heating */}
+                          {overviewCats.includes('Verwarming') && (
                           <div className="p-2 bg-gray-50 rounded-xl">
                             <div className="flex justify-between items-center mb-1">
                               <span className="text-[11px] text-on-surface-variant font-black uppercase tracking-wider">{t('installations.verwarming')}</span>
-                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">{inst.details?.verwarmSysteem || 'HR-Combiketel'}</span>
+                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">{inst.details?.verwarmSysteem || inst.details?.verwarmTypeToestel || 'HR-Combiketel'}</span>
                             </div>
                             <div className="pl-1 text-[11px] text-on-surface-variant/70 font-semibold">
-                              <div>{t('installations.heating.generator1')}: <span className="ml-1 font-bold text-on-surface-variant">{inst.details?.verwarmMerkType || t('general.options.onbekend')}</span></div>
+                              <div>{t('installations.heating.generator1')}: <span className="ml-1 font-bold text-on-surface-variant">{inst.details?.verwarmMerkType || inst.verwarmingName || t('general.options.onbekend')}</span></div>
                             </div>
                           </div>
+                          )}
                           {/* Tapwater */}
+                          {overviewCats.includes('Tapwater') && (
                           <div className="p-2 bg-gray-50 rounded-xl">
                             <div className="flex justify-between items-center mb-1">
                               <span className="text-[11px] text-on-surface-variant font-black uppercase tracking-wider">{t('installations.tapwater.title')}</span>
-                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">{inst.details?.tapSysteem || 'Gecombineerd met CV'}</span>
+                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">{inst.details?.tapTypeInstallatie || inst.details?.tapSysteem || 'Individueel'}</span>
                             </div>
                             <div className="pl-1 text-[11px] text-on-surface-variant/70 font-semibold">
-                              <div>{t('installations.tapwater.generatorType')}: <span className="ml-1 font-bold text-on-surface-variant">{inst.details?.tapMerkType || t('general.options.onbekend')}</span></div>
+                              <div>{t('installations.tapwater.generatorType')}: <span className="ml-1 font-bold text-on-surface-variant">{(() => {
+                                const typeOpwekker = inst.details?.tapTypeOpwekker;
+                                const typeToestel = inst.details?.tapTypeToestel;
+                                const merkType = inst.details?.tapMerkType;
+                                const tapName = inst.tapwaterName;
+                                if (merkType && typeOpwekker && merkType !== typeOpwekker) {
+                                  return `${merkType} (${typeOpwekker})`;
+                                }
+                                if (merkType) return merkType;
+                                if (typeOpwekker && typeToestel && typeOpwekker !== typeToestel) {
+                                  return `${typeOpwekker} (${typeToestel})`;
+                                }
+                                return typeOpwekker || typeToestel || (tapName && !tapName.toLowerCase().startsWith('tapwater systeem') ? tapName : '') || t('general.options.onbekend');
+                              })()}</span></div>
                             </div>
                           </div>
+                          )}
                           {/* Cooling */}
+                          {overviewCats.includes('Koeling') && (
                           <div className="p-2 bg-gray-50 rounded-xl">
                             <div className="flex justify-between items-center mb-1">
                               <span className="text-[11px] text-on-surface-variant font-black uppercase tracking-wider">{t('installations.koeling')}</span>
-                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">{inst.details?.koelSysteem || 'Niet aanwezig'}</span>
+                              <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">{(() => {
+                                if (inst.details?.koelSysteem && inst.details.koelSysteem !== 'Niet aanwezig') {
+                                  return inst.details.koelSysteem;
+                                }
+                                return inst.details?.koelTypeToestel || (inst.details?.koelMerkType ? 'Individueel' : 'Niet aanwezig');
+                              })()}</span>
                             </div>
                             <div className="pl-1 text-[11px] text-on-surface-variant/70 font-semibold">
-                              <div>{t('structural.brandAndType')}: <span className="ml-1 font-bold text-on-surface-variant">{inst.details?.koelMerkType || '-'}</span></div>
+                              <div>{t('installations.cooling.generatorType') || t('structural.brandAndType')}: <span className="ml-1 font-bold text-on-surface-variant">{(() => {
+                                const typeInst = inst.details?.koelTypeInstallatie;
+                                const expansie = inst.details?.koelExpansie;
+                                const merkType = inst.details?.koelMerkType;
+                                const koelName = inst.koelingName;
+                                if (merkType && typeInst && merkType !== typeInst) {
+                                  return `${merkType} (${typeInst})`;
+                                }
+                                if (merkType) return merkType;
+                                if (typeInst && expansie) {
+                                  return `${typeInst} (${expansie})`;
+                                }
+                                return typeInst || expansie || (koelName && !koelName.toLowerCase().startsWith('koeling systeem') ? koelName : '') || '-';
+                              })()}</span></div>
                             </div>
                           </div>
+                          )}
                           {/* Solar Panels */}
+                          {overviewCats.includes('Zonne-panelen') && (
                           <div className="p-2 bg-gray-50 rounded-xl">
                             <div className="flex justify-between items-center mb-1">
                               <span className="text-[11px] text-on-surface-variant font-black uppercase tracking-wider">{t('installations.zonneEnergie')}</span>
                               <span className="text-[10px] text-on-surface-variant/50 font-bold bg-white px-2 py-0.5 rounded-md border border-outline-variant/10">{inst.details?.zonSysteem || 'PV-panelen'}</span>
                             </div>
                             <div className="pl-1 text-[11px] text-on-surface-variant/70 font-semibold">
-                              <div>{t('structural.brandAndType')}: <span className="ml-1 font-bold text-on-surface-variant">{inst.details?.zonMerkType || '-'}</span></div>
+                              <div>{t('installations.solar.configuration') || t('structural.brandAndType')}: <span className="ml-1 font-bold text-on-surface-variant">{(() => {
+                                const parts: string[] = [];
+                                if (inst.details?.zonMerkType) {
+                                  parts.push(inst.details.zonMerkType);
+                                } else if (inst.zonneName && !inst.zonneName.toLowerCase().startsWith('solar systeem')) {
+                                  parts.push(inst.zonneName);
+                                }
+                                if (inst.details?.zonAantal) {
+                                  parts.push(`${inst.details.zonAantal} ${t('installations.solar.count') || 'panelen'}`);
+                                }
+                                if (inst.details?.zonWattpiekvermogen) {
+                                  parts.push(`${inst.details.zonWattpiekvermogen} Wp`);
+                                }
+                                if (parts.length > 0) {
+                                  return parts.join(' • ');
+                                }
+                                return inst.details?.zonSysteem ? `${inst.details.zonSysteem} aanwezig` : '-';
+                              })()}</span></div>
                             </div>
                           </div>
+                          )}
+                              </>
+                            );
+                          })()}
                         </div>
                       </motion.div>
                     )}
@@ -1521,26 +1805,79 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
       </div>
 
       {/* Category Tabs Switcher (Horizontal scrollable navbar) */}
-      <div className="flex items-center gap-1 bg-gray-100 p-1.5 rounded-2xl w-full sm:w-fit overflow-x-auto flex-nowrap scrollbar-none border border-outline-variant/5">
-        {categories.map((cat) => (
-          <button
-            key={cat.id}
-            type="button"
-            onClick={() => setSelectedCategory(cat.id)}
-            className={`px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-              selectedCategory === cat.id
-                ? 'bg-white text-primary font-black shadow-xs'
-                : 'text-on-surface-variant/60 hover:text-on-surface hover:bg-white/50'
-            }`}
-          >
-            {cat.label}
-          </button>
-        ))}
+      <div className="flex items-center flex-wrap gap-2 w-full">
+        <div className="relative w-full sm:w-auto flex-1 min-w-0">
+          <div className="flex items-center gap-1 bg-gray-100 p-1.5 rounded-2xl overflow-x-auto flex-nowrap scrollbar-none border border-outline-variant/5 pr-8 w-full">
+            {activeCategoriesList.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={(e) => {
+                  setSelectedCategory(prev => prev === cat.id ? '' : cat.id);
+                  e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+                }}
+                className={`px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+                  selectedCategory === cat.id
+                    ? 'bg-white text-primary font-black shadow-xs'
+                    : 'text-on-surface-variant/60 hover:text-on-surface hover:bg-white/50'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+          {/* Gradient fade indicator for scrollability */}
+          <div className="absolute top-0 right-0 bottom-0 w-12 bg-gradient-to-l from-gray-100 to-transparent pointer-events-none rounded-r-2xl border-r border-y border-transparent" />
+        </div>
+
+        {availableCategoriesList.length > 0 && (
+          <div className="relative group/addmenu">
+            <button
+              type="button"
+              className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-primary bg-primary/10 hover:bg-primary/20 px-3 py-2.5 rounded-xl transition-colors cursor-pointer"
+            >
+              <Plus size={14} className="stroke-[3]" /> Add System
+            </button>
+            <div className="absolute left-0 top-full mt-2 w-48 bg-white rounded-xl shadow-lg border border-outline-variant/10 overflow-hidden opacity-0 invisible group-hover/addmenu:opacity-100 group-hover/addmenu:visible group-focus-within/addmenu:opacity-100 group-focus-within/addmenu:visible transition-all z-[100]">
+              {availableCategoriesList.map((cat) => (
+                <button
+                  key={cat.id}
+                  onClick={() => handleAddCategory(cat.id)}
+                  className="w-full text-left px-4 py-3 text-xs font-bold text-on-surface-variant hover:text-primary hover:bg-primary/5 transition-colors cursor-pointer border-b border-outline-variant/5 last:border-0"
+                >
+                  + {cat.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Main Content Area */}
+      {selectedCategory && (
       <div className="w-full space-y-4">
           <div className="bg-white p-5 border border-outline-variant/10 rounded-2xl shadow-sm space-y-4">
+            
+            {/* Form Inner Header */}
+            <div className="flex items-center justify-between border-b border-outline-variant/10 pb-4 mb-2">
+              <h3 className="text-sm font-black text-on-background uppercase tracking-widest">
+                {categories.find(c => c.id === selectedCategory)?.label || selectedCategory}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`Are you sure you want to remove ${categories.find(c => c.id === selectedCategory)?.label || selectedCategory}?`)) {
+                    handleRemoveCategory(selectedCategory);
+                    handleClearCategory(selectedCategory);
+                  }
+                }}
+                className="p-2 text-red-500 hover:bg-red-50 hover:text-red-600 rounded-xl transition-colors bg-red-50/50 cursor-pointer"
+                title={t('installations.delete')}
+              >
+                <Trash2 size={16} />
+              </button>
+            </div>
+
             <FieldGroup label={renderLabelWithFlags('system_' + selectedCategory, t('installations.system'))}>
               <LocalSelect
                 label={t('installations.system')}
@@ -2786,6 +3123,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
           )}
 
         </div>
+      )}
       </div>
 
       {/* Lightbox */}
@@ -2950,14 +3288,14 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange, isMod
                 onClick={() => setDeleteConfirmId(null)}
                 className="px-4 py-2 text-xs font-bold text-on-surface-variant/85 hover:bg-black/5 rounded-xl transition-all uppercase tracking-wider cursor-pointer"
               >
-                {t('general.actions.cancel') || 'Cancel'}
+                {t('common.cancel') || 'Cancel'}
               </button>
               <button
                 type="button"
                 onClick={() => executeDelete(deleteConfirmId)}
                 className="px-5 py-2.5 text-xs font-black bg-red-500 hover:bg-red-600 text-white rounded-xl shadow-sm hover:shadow transition-all uppercase tracking-wider active:scale-[0.98] cursor-pointer"
               >
-                {t('general.actions.delete') || 'Delete'}
+                {t('installations.delete') || 'Delete'}
               </button>
             </div>
           </div>

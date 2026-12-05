@@ -174,30 +174,97 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
   const [activeTabState, setActiveTabState] = useState<'bouwkundig' | 'overstek' | 'library' | 'bouwkundig-gevel' | 'bouwkundig-vloer' | 'bouwkundig-dak'>('bouwkundig');
 
   const [flags, setFlags] = useState<Record<string, 'red' | 'yellow' | 'green' | null>>(() => {
-    try {
-      const saved = localStorage.getItem(`geometry_flags_${data?.clientId || 'default'}`);
-      return saved ? (JSON.parse(saved) || {}) : {};
-    } catch {
-      return {};
+    const initialFlags: Record<string, 'red' | 'yellow' | 'green' | null> = {};
+    if (Array.isArray(data?.bouwkundigRows)) {
+      data.bouwkundigRows.forEach((r: any, idx: number) => {
+        const flagVal = r.fieldFlags || r.field_flags;
+        if (flagVal) {
+          initialFlags[`bouwkundig_${idx}`] = flagVal;
+          if (r.id) initialFlags[`bouwkundig_${r.id}`] = flagVal;
+        }
+      });
     }
+    if (Array.isArray(data?.overstekRows)) {
+      data.overstekRows.forEach((r: any, idx: number) => {
+        const flagVal = r.field_flags || r.fieldFlags;
+        if (flagVal) {
+          initialFlags[`overstek_${idx}`] = flagVal;
+          if (r.id) initialFlags[`overstek_${r.id}`] = flagVal;
+        }
+      });
+    }
+    try {
+      const storageKey = `geometry_flags_${data?.id || data?.clientId || 'default'}`;
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        Object.assign(initialFlags, JSON.parse(saved) || {});
+      }
+    } catch {
+    }
+    return initialFlags;
   });
 
   useEffect(() => {
     try {
-      localStorage.setItem(`geometry_flags_${data?.clientId || 'default'}`, JSON.stringify(flags));
+      const storageKey = `geometry_flags_${data?.id || data?.clientId || 'default'}`;
+      localStorage.setItem(storageKey, JSON.stringify(flags));
     } catch (e) {
       console.error(e);
     }
-  }, [flags, data?.clientId]);
+  }, [flags, data?.id, data?.clientId]);
+
+  useEffect(() => {
+    setFlags(prev => {
+      let changed = false;
+      const next = { ...prev };
+      if (Array.isArray(data?.bouwkundigRows)) {
+        data.bouwkundigRows.forEach((r: any, idx: number) => {
+          const flagVal = r.fieldFlags || r.field_flags;
+          if (flagVal && next[`bouwkundig_${idx}`] !== flagVal) {
+            next[`bouwkundig_${idx}`] = flagVal;
+            changed = true;
+          }
+        });
+      }
+      if (Array.isArray(data?.overstekRows)) {
+        data.overstekRows.forEach((r: any, idx: number) => {
+          const flagVal = r.field_flags || r.fieldFlags;
+          if (flagVal && next[`overstek_${idx}`] !== flagVal) {
+            next[`overstek_${idx}`] = flagVal;
+            changed = true;
+          }
+        });
+      }
+      return changed ? next : prev;
+    });
+  }, [data?.bouwkundigRows, data?.overstekRows]);
 
   const toggleFlag = (fieldKey: string, status: 'red' | 'yellow' | 'green' | null) => {
-    setFlags(prev => {
-      const current = prev[fieldKey];
-      return {
-        ...prev,
-        [fieldKey]: current === status ? null : status
-      };
-    });
+    const nextStatus = (flags[fieldKey] === status ? null : status);
+    setFlags(prev => ({
+      ...prev,
+      [fieldKey]: nextStatus
+    }));
+
+    if (fieldKey.startsWith('bouwkundig_')) {
+      const idxStr = fieldKey.replace('bouwkundig_', '');
+      const idx = parseInt(idxStr, 10);
+      if (!isNaN(idx) && data?.bouwkundigRows && data.bouwkundigRows[idx]) {
+        const nextRows = data.bouwkundigRows.map((r: any, i: number) => 
+          i === idx ? { ...r, fieldFlags: nextStatus || undefined, field_flags: nextStatus || undefined } : r
+        );
+        onChange('bouwkundigRows', nextRows);
+      }
+    } else if (fieldKey.startsWith('overstek_')) {
+      const idxStr = fieldKey.replace('overstek_', '');
+      const idx = parseInt(idxStr, 10);
+      if (!isNaN(idx) && data?.overstekRows && data.overstekRows[idx]) {
+        const nextRows = data.overstekRows.map((r: any, i: number) => 
+          i === idx ? { ...r, field_flags: nextStatus || undefined, fieldFlags: nextStatus || undefined } : r
+        );
+        onChange('overstekRows', nextRows);
+      }
+    }
   };
 
   const activeTab = forcedTab || activeTabState;
@@ -209,54 +276,9 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
   const constructies = data.constructies || [];
   const kozijnen = data.kozijnen || [];
 
-  const [elements, setElements] = useState([
-    {
-      id: 'front-gevel', label: 'Front gevel', area: '28.5', status: 'completed', type: 'Gevel',
-      vloer: 'Begane Grondvloer', perimeter: '23.4', vloerIsolatie: 'Ja', platDakIsolatie: 'Niet van toepassing', grenstAanPlatDak: 'Niet van toepassing', areaPlatDak: '0.0',
-      isolatie: 'Geisoleerd', orientatie: 'Noord', grenstAan: 'Buitenlucht', hellingshoek: '90', kozijnstaat: 'Goed',
-      gevel: 'Recht', kozijn: 'Ja', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '2'
-    },
-    {
-      id: 'back-gevel', label: 'Back gevel', area: '32.1', status: 'warning', type: 'Gevel',
-      vloer: 'Begane Grondvloer', perimeter: '26.8', vloerIsolatie: 'Ja', platDakIsolatie: 'Niet van toepassing', grenstAanPlatDak: 'Niet van toepassing', areaPlatDak: '0.0',
-      isolatie: 'Geisoleerd', orientatie: 'Zuid', grenstAan: 'Buitenlucht', hellingshoek: '90', kozijnstaat: 'Goed',
-      gevel: 'Recht', kozijn: 'Ja', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '4'
-    },
-    {
-      id: 'left-gevel', label: 'Left gevel', area: '24.8', status: 'completed', type: 'Gevel',
-      vloer: 'Begane Grondvloer', perimeter: '18.2', vloerIsolatie: 'Ja', platDakIsolatie: 'Niet van toepassing', grenstAanPlatDak: 'Niet van toepassing', areaPlatDak: '0.0',
-      isolatie: 'Geisoleerd', orientatie: 'Oost', grenstAan: 'Buitenlucht', hellingshoek: '90', kozijnstaat: 'Goed',
-      gevel: 'Recht', kozijn: 'Ja', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '2'
-    },
-    {
-      id: 'right-gevel', label: 'Right gevel', area: '24.7', status: 'completed', type: 'Gevel',
-      vloer: 'Begane Grondvloer', perimeter: '18.2', vloerIsolatie: 'Ja', platDakIsolatie: 'Niet van toepassing', grenstAanPlatDak: 'Niet van toepassing', areaPlatDak: '0.0',
-      isolatie: 'Geisoleerd', orientatie: 'West', grenstAan: 'Buitenlucht', hellingshoek: '90', kozijnstaat: 'Goed',
-      gevel: 'Recht', kozijn: 'Ja', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '1'
-    },
-    {
-      id: 'plat-dak', label: 'Plat Dak', area: '70.2', status: 'warning', type: 'Dak',
-      vloer: 'Niet van toepassing', perimeter: '0.0', vloerIsolatie: 'Nee', platDakIsolatie: 'Geisoleerd', grenstAanPlatDak: 'Buitenlucht', areaPlatDak: '70.2',
-      isolatie: 'Geisoleerd', orientatie: 'Horizontaal', grenstAan: 'Buitenlucht', hellingshoek: '0', kozijnstaat: 'Niet van toepassing',
-      gevel: 'Horizontaal', kozijn: 'Nee', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '0'
-    },
-    {
-      id: 'hellend-dak', label: 'Hellend Dak', area: '58.4', status: 'todo', type: 'Dak',
-      vloer: 'Niet van toepassing', perimeter: '0.0', vloerIsolatie: 'Nee', platDakIsolatie: 'Niet van toepassing', grenstAanPlatDak: 'Niet van toepassing', areaPlatDak: '0.0',
-      isolatie: 'Niet geisoleerd', orientatie: 'Zuid', grenstAan: 'Buitenlucht', hellingshoek: '45', kozijnstaat: 'Goed',
-      gevel: 'Schuin', kozijn: 'Nee', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '0'
-    },
-    {
-      id: 'vloer', label: 'Begane Grondvloer', area: '70.2', status: 'completed', type: 'Vloer',
-      vloer: 'Begane Grondvloer', perimeter: '32.4', vloerIsolatie: 'Ja', platDakIsolatie: 'Niet van toepassing', grenstAanPlatDak: 'Niet van toepassing', areaPlatDak: '0.0',
-      isolatie: 'Geisoleerd', orientatie: 'Horizontaal', grenstAan: 'Grond', hellingshoek: '0', kozijnstaat: 'Niet van toepassing',
-      gevel: 'Horizontaal', kozijn: 'Nee', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '0'
-    },
-  ]);
+  const [elements, setElements] = useState<any[]>([]);
 
-  const kozijnenLibrary = data.kozijnenLibrary || [
-    { id: 'k1', naam: 'D1', width: '1.33', height: '2.46', area: '1.98', constructie: '1520 + 1920_Deur ongeïsoleerd (U = 3.40)' },
-  ];
+  const kozijnenLibrary = data.kozijnenLibrary || [];
 
   const handleAddKozijnRow = () => {
     const newId = `k${kozijnenLibrary.length + 1}-${Date.now()}`;
@@ -266,7 +288,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
       width: '0',
       height: '0',
       area: '0.00',
-      constructie: '1520 + 1920_Raam HR++ glas (Hout, U = 1.80, g = 0.60)'
+      constructie: ''
     }];
     onChange('kozijnenLibrary', nextRows);
   };
@@ -306,10 +328,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
     onChange('kozijnenLibrary', nextRows);
   };
 
-  const bouwkundigRows = data.bouwkundigRows || [
-    { kozijnIds: [] as string[], constructieId: 'c1', type: 'Gevel', kozijnArea: '0.00', gevel: 'Achtergevel', gevelIsolatie: '...', orientation: 'Z', grenstAan: 'Buitenlucht', breedte: '5.00', hoogte: '3.04', oppervlakte: '15.20', hellingshoek: '90', kozijn: '', naam: 'Achtergevel', invoer: 'Archiefonderzoek', rc: '2.5', perimeter: '' },
-    { kozijnIds: [] as string[], constructieId: 'c2', type: 'Vloer', kozijnArea: '0.00', gevel: '', gevelIsolatie: 'Ja', orientation: '', grenstAan: 'Kruipruimte', breedte: '10.00', hoogte: '7.02', oppervlakte: '70.20', hellingshoek: '0', kozijn: '', naam: 'Begane Grondvloer', invoer: 'Archiefonderzoek', rc: '5.71', perimeter: '32.4' }
-  ];
+  const bouwkundigRows = data.bouwkundigRows || [];
 
   const handleAddGevelRow = () => {
     const newIdx = bouwkundigRows.length;
@@ -414,27 +433,12 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
       updatedGevel = getUniqueCopyName(rowToCopy.gevel, bouwkundigRows.map(r => r.gevel), ' Kopie');
     }
 
-    let nextConstructieId = rowToCopy.constructieId;
-    if (rowToCopy.constructieId && onConstructieChange) {
-      const linkedC = constructies.find(c => c.id === rowToCopy.constructieId);
-      if (linkedC) {
-        const newCId = `c-copy-${Date.now()}`;
-        const duplicatedC = {
-          ...linkedC,
-          id: newCId,
-          naam: getUniqueCopyName(linkedC.naam, constructies.map(c => c.naam), ' Kopie'),
-          photos: linkedC.photos ? [...linkedC.photos] : undefined
-        };
-        nextConstructieId = newCId;
-        onConstructieChange([...constructies, duplicatedC]);
-      }
-    }
-
     newRows.splice(idx + 1, 0, {
       ...rowToCopy,
+      id: undefined,
       naam: uniqueName,
       gevel: updatedGevel,
-      constructieId: nextConstructieId
+      constructieId: rowToCopy.constructieId
     });
     onChange('bouwkundigRows', newRows);
   };
@@ -449,12 +453,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
     onChange('bouwkundigRows', nextRows);
   };
 
-  const overstekRows = data.overstekRows || [
-    { folder: '1520 + 1920', revit: '1520-1', type: 'NLS', kozijnId: 'k1', constructieId: 'c4', kozijnArea: '0.00', gevel: 'Achtergevel', hbdiff: '2.172', hbdist: '6.026', hb: '0.360', bbaf: '5.408', bbbr: '2.660', bb: '2.033', hodiff: '', hodist: '', ho: '', conclusion: 'Overige belemmering', zonwering: 'Geen zonwering' }
-  ];
+  const overstekRows = data.overstekRows || [];
 
   const handleAddOverstekRow = () => {
     const nextRows = [...overstekRows, {
+      id: `o-${Date.now()}`,
       folder: '', revit: '', type: '', kozijnId: '', constructieId: '', kozijnArea: '0.00', gevel: 'Voorgevel', hbdiff: '', hbdist: '', hb: '', bbaf: '', bbbr: '', bb: '', hodiff: '', hodist: '', ho: '', conclusion: 'Automatisch', zonwering: 'Geen zonwering'
     }];
     onChange('overstekRows', nextRows);
@@ -464,7 +467,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
   const handleCopyOverstekRow = (idx: number) => {
     const rowToCopy = overstekRows[idx];
     const newRows = [...overstekRows];
-    newRows.splice(idx + 1, 0, { ...rowToCopy });
+    newRows.splice(idx + 1, 0, { ...rowToCopy, id: `o-${Date.now()}` });
     onChange('overstekRows', newRows);
   };
 
@@ -1367,8 +1370,12 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                             <td className="px-4 py-3.5 text-center" onClick={e => e.stopPropagation()}>
                               <div className="flex justify-center">
                                 <AppFlagPicker
-                                  value={flags[`overstek_${idx}`]}
-                                  onChange={(val) => toggleFlag(`overstek_${idx}`, val)}
+                                  value={row.field_flags || flags[`overstek_${idx}`]}
+                                  onChange={(val) => {
+                                    const nextRows = overstekRows.map((r, i) => i === idx ? { ...r, field_flags: val || undefined, fieldFlags: val || undefined } : r);
+                                    onChange('overstekRows', nextRows);
+                                    toggleFlag(`overstek_${idx}`, val);
+                                  }}
                                   size="sm"
                                 />
                               </div>
@@ -1758,8 +1765,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
               <div className="col-span-2 space-y-1.5">
                 <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider">{t('structural.flagStatus') || 'FLAG / STATUS'}</label>
                 <AppFlagPicker
-                  value={flags[`bouwkundig_${editingGevelRowIdx}`]}
-                  onChange={(val) => setFlags(prev => ({ ...prev, [`bouwkundig_${editingGevelRowIdx}`]: val }))}
+                  value={editingRow.fieldFlags || editingRow.field_flags || flags[`bouwkundig_${editingGevelRowIdx}`]}
+                  onChange={(val) => {
+                    updateFields({ fieldFlags: val || undefined, field_flags: val || undefined });
+                    setFlags(prev => ({ ...prev, [`bouwkundig_${editingGevelRowIdx}`]: val || null }));
+                  }}
                 />
               </div>
 
@@ -2090,8 +2100,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
               <div className="col-span-2 space-y-1.5">
                 <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider">{t('structural.flagStatus') || 'FLAG / STATUS'}</label>
                 <AppFlagPicker
-                  value={flags[`bouwkundig_${editingVloerRowIdx}`]}
-                  onChange={(val) => setFlags(prev => ({ ...prev, [`bouwkundig_${editingVloerRowIdx}`]: val }))}
+                  value={editingRow.fieldFlags || editingRow.field_flags || flags[`bouwkundig_${editingVloerRowIdx}`]}
+                  onChange={(val) => {
+                    updateFields({ fieldFlags: val || undefined, field_flags: val || undefined });
+                    setFlags(prev => ({ ...prev, [`bouwkundig_${editingVloerRowIdx}`]: val || null }));
+                  }}
                 />
               </div>
 
@@ -2409,8 +2422,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
               <div className="col-span-2 space-y-1.5">
                 <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider">{t('structural.flagStatus') || 'FLAG / STATUS'}</label>
                 <AppFlagPicker
-                  value={flags[`bouwkundig_${editingDakRowIdx}`]}
-                  onChange={(val) => setFlags(prev => ({ ...prev, [`bouwkundig_${editingDakRowIdx}`]: val }))}
+                  value={editingRow.fieldFlags || editingRow.field_flags || flags[`bouwkundig_${editingDakRowIdx}`]}
+                  onChange={(val) => {
+                    updateFields({ fieldFlags: val || undefined, field_flags: val || undefined });
+                    setFlags(prev => ({ ...prev, [`bouwkundig_${editingDakRowIdx}`]: val || null }));
+                  }}
                 />
               </div>
 
@@ -2798,8 +2814,12 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
               <div className="bg-white border border-outline-variant/10 p-4 rounded-xl space-y-2 text-left">
                 <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider">{t('structural.flagStatus') || 'FLAG / STATUS'}</label>
                 <AppFlagPicker
-                  value={flags[`overstek_${editingOverstekRowIdx}`]}
-                  onChange={(val) => setFlags(prev => ({ ...prev, [`overstek_${editingOverstekRowIdx}`]: val }))}
+                  value={editingRow.field_flags || editingRow.fieldFlags || flags[`overstek_${editingOverstekRowIdx}`]}
+                  onChange={(val) => {
+                    updateField('field_flags', val || undefined);
+                    updateField('fieldFlags', val || undefined);
+                    setFlags(prev => ({ ...prev, [`overstek_${editingOverstekRowIdx}`]: val || null }));
+                  }}
                 />
               </div>
             </div>

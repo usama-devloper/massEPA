@@ -21,7 +21,7 @@ export type AuditReviewItem = {
   totalCount: number;
 };
 
-type InsulationSpecs = Record<string, { material: string; customMaterial?: string; thickness: string; yearBuilt?: string }>;
+type InsulationSpecs = Record<string, { material: string; customMaterial?: string; thickness: string; yearBuilt?: string; brandAndType?: string }>;
 
 function readJson<T>(key: string): T | null {
   try {
@@ -602,10 +602,13 @@ export function buildAuditReviewItems(
     );
 
     roomCategories.forEach((category) => {
+      const isNotApplicable = photos?.interiorDetails?.[room.roomId]?.[category]?.notApplicable === true;
       const hasPhoto = (photos?.interior?.[room.roomId]?.[category] || []).length > 0;
       
       photoTotal++;
-      if (hasPhoto) {
+      if (isNotApplicable) {
+        photoAnswered++;
+      } else if (hasPhoto) {
         photoAnswered++;
 
         // 2. Door details (doorIsolated)

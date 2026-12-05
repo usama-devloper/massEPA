@@ -77,6 +77,13 @@ export interface InspectionData {
       bron: string;
       floorConstructieType: string;
       wallConstructieType: string;
+      bouwjaar?: string;
+      number_of_floors?: number | string;
+      basement?: string;
+      crawling_space?: string;
+      renovation_status?: string;
+      renovation_year?: string;
+      has_floor_plans?: string;
     };
     bewoner: {
       nummer: string;
@@ -237,7 +244,10 @@ export type ViewType =
   | 'woningdossier'
   | 'photos'
   | 'invoersheet'
-  | 'settings';
+  | 'invoersheet-v2'
+  | 'settings'
+  | '3dbag'
+  | 'glbbuilding';
 
 export interface User {
   id: string;

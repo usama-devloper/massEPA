@@ -267,6 +267,7 @@ export const HouseDesignPage = ({
     initialUploadRef.current = createInitialUploadState();
   }
   const uploadInit = initialUploadRef.current;
+  const sectionRefs = useRef<{ [key: string]: HTMLDivElement | null }>({});
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>(uploadInit.uploadedFiles);
@@ -297,6 +298,18 @@ export const HouseDesignPage = ({
     () => loadHouseDesignAlgemeenHints().startFloorKey,
   );
   const [expandedFloor, setExpandedFloor] = useState<string | null>(null);
+  
+  useEffect(() => {
+    if (expandedFloor && sectionRefs.current[expandedFloor]) {
+      setTimeout(() => {
+        sectionRefs.current[expandedFloor]?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
+      }, 150);
+    }
+  }, [expandedFloor]);
+
   const [didAutoExpand, setDidAutoExpand] = useState(false);
 
   useEffect(() => {
@@ -440,15 +453,46 @@ export const HouseDesignPage = ({
 
   useEffect(() => {
     let cancelled = false;
-    void loadHouseDesignFilesFromStorage().then((files) => {
+    void (async () => {
+      const files = await loadHouseDesignFilesFromStorage();
       if (cancelled) return;
-      setUploadedFiles((prev) => {
-        const merged = prev.length > 0 ? prev : files;
-        uploadedFilesRef.current = merged;
-        return merged;
-      });
-      filesHydratedRef.current = true;
-    });
+      if (files && files.length > 0) {
+        setUploadedFiles(files);
+        uploadedFilesRef.current = files;
+        filesHydratedRef.current = true;
+      } else {
+        // Fallback: check if active audit has an uploaded floor plan
+        try {
+          const audits = await apiRequest('/api/audits', { method: 'GET' });
+          if (!cancelled && Array.isArray(audits) && audits.length > 0) {
+            const targetAuditId = localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
+            const activeAudit = (targetAuditId ? audits.find((a: any) => a.id === targetAuditId) : null) || audits[0];
+            const fullAudit = await apiRequest(`/api/audits/${activeAudit.id}`, { method: 'GET' });
+            if (!cancelled && fullAudit) {
+              const bdOwner = fullAudit.building_details_owner || {};
+              const bd = fullAudit.building_details || {};
+              const fpName = bdOwner.floor_plan_filename;
+              if (fpName) {
+                const host = window.location.hostname ? `${window.location.protocol}//${window.location.hostname}:8000` : 'http://localhost:8000';
+                const fileUrl = `${host}/api/audits/${activeAudit.id}/building-details/owner/file`;
+                const serverFile: UploadedFile = {
+                  url: fileUrl,
+                  type: fpName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png',
+                  name: fpName,
+                  size: typeof bdOwner.floor_plan_size === 'number' ? bdOwner.floor_plan_size : 1024 * 1024,
+                };
+                setUploadedFiles([serverFile]);
+                uploadedFilesRef.current = [serverFile];
+                await saveHouseDesignFilesToStorage([serverFile]);
+              }
+            }
+          }
+        } catch (e) {
+          console.warn('Failed to hydrate floorplan from API:', e);
+        }
+        filesHydratedRef.current = true;
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -467,13 +511,21 @@ export const HouseDesignPage = ({
       try {
         const audits = await apiRequest('/api/audits', { method: 'GET' });
         if (Array.isArray(audits) && audits.length > 0 && isMounted) {
-          const activeAudit = audits[0];
-          if (Array.isArray(activeAudit.rooms) && activeAudit.rooms.length > 0) {
+          const targetAuditId = localStorage.getItem('active_audit_id');
+          const activeAudit = (targetAuditId ? audits.find((a: any) => a.id === targetAuditId) : null) || audits[0];
+          let rooms = activeAudit.rooms || [];
+          if (!rooms.length) {
+            try {
+              const full = await apiRequest(`/api/audits/${activeAudit.id}`, { method: 'GET' });
+              if (full?.rooms) rooms = full.rooms;
+            } catch {}
+          }
+          if (Array.isArray(rooms) && rooms.length > 0) {
             const selRooms: Record<string, string[]> = {};
             const custRooms: Record<string, string[]> = {};
             const selCustRooms: Record<string, string[]> = {};
 
-            for (const r of activeAudit.rooms) {
+            for (const r of rooms) {
               const fk = String(r.floor_key || 'BG').trim();
               const rn = String(r.room_name || '').trim();
               const isCustom = r.is_custom === 1 || r.is_custom === true || r.is_custom === '1';
@@ -537,7 +589,8 @@ export const HouseDesignPage = ({
       try {
         const audits = await apiRequest('/api/audits', { method: 'GET' });
         if (Array.isArray(audits) && audits.length > 0) {
-          const activeAudit = audits[0];
+          const targetAuditId = localStorage.getItem('active_audit_id');
+          const activeAudit = (targetAuditId ? audits.find((a: any) => a.id === targetAuditId) : null) || audits[0];
           const allowedKeys = getDisplaySectionKeys(numberOfFloors, hasKelder, startFloorKey);
           const sanitized = sanitizeRoomMeta(
             { selectedRooms, customRooms, selectedCustomRooms, suppressedStandardRooms },
@@ -749,7 +802,8 @@ export const HouseDesignPage = ({
         try {
           const audits = await apiRequest('/api/audits', { method: 'GET' });
           if (Array.isArray(audits) && audits.length > 0) {
-            const activeAudit = audits[0];
+            const targetAuditId = localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
+            const activeAudit = (targetAuditId ? audits.find((a: any) => a.id === targetAuditId) : null) || audits[0];
             for (const file of Array.from(files)) {
               const formData = new FormData();
               formData.append('file', file);
@@ -787,7 +841,8 @@ export const HouseDesignPage = ({
         try {
           const audits = await apiRequest('/api/audits', { method: 'GET' });
           if (Array.isArray(audits) && audits.length > 0) {
-            const activeAudit = audits[0];
+            const targetAuditId = localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
+            const activeAudit = (targetAuditId ? audits.find((a: any) => a.id === targetAuditId) : null) || audits[0];
             for (const file of Array.from(files)) {
               const formData = new FormData();
               formData.append('file', file);
@@ -812,6 +867,20 @@ export const HouseDesignPage = ({
     revokeFileUrlIfBlob(uploadedFiles[index].url);
     setUploadedFiles(prev => prev.filter((_, i) => i !== index));
     showToast(t('upload.toast.fileDeleted'), 'success');
+
+    // Also sync deletion to backend API
+    void (async () => {
+      try {
+        const audits = await apiRequest('/api/audits', { method: 'GET' });
+        if (Array.isArray(audits) && audits.length > 0) {
+          const targetAuditId = localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
+          const activeAudit = (targetAuditId ? audits.find((a: any) => a.id === targetAuditId) : null) || audits[0];
+          await apiRequest(`/api/audits/${activeAudit.id}/building-details/owner/file`, { method: 'DELETE' });
+        }
+      } catch (e) {
+        console.warn('Failed to delete floor plan on server:', e);
+      }
+    })();
   };
 
   const discardPendingGuideFiles = () => {
@@ -1386,10 +1455,15 @@ export const HouseDesignPage = ({
                   return (
                     <motion.div
                       key={section}
-                      className={`border transition-all rounded-xl ${
-                        isKelderIncomplete ? 'border-amber-500/30' : 'border-gray-100'
+                      ref={(el) => (sectionRefs.current[section] = el as HTMLDivElement)}
+                      className={`transition-all rounded-xl scroll-mt-28 ${
+                        isExpanded
+                          ? 'border-2 border-primary shadow-[0_8px_30px_rgb(0,0,0,0.12)] scale-[1.02] bg-white z-10 relative'
+                          : isKelderIncomplete
+                            ? 'border border-amber-500/30'
+                            : 'border border-gray-100'
                       }`}
-                      style={isKelderIncomplete ? { background: 'rgba(245, 158, 11, 0.05)' } : undefined}
+                      style={!isExpanded && isKelderIncomplete ? { background: 'rgba(245, 158, 11, 0.05)' } : undefined}
                     >
                       <div
                         className="p-4 cursor-pointer hover:bg-gray-50 transition-colors"

@@ -32,7 +32,13 @@ const useInspectorFlags = (clientId: string | undefined, fieldFlags: string, onC
 
   const toggleFlag = (fieldKey: string, status: 'red' | 'yellow' | 'green' | null) => {
     const current = flags[fieldKey];
-    const next = { ...flags, [fieldKey]: current === status ? null : status };
+    const nextVal = current === status ? null : status;
+    const next = { ...flags };
+    if (nextVal === null) {
+      delete next[fieldKey];
+    } else {
+      next[fieldKey] = nextVal;
+    }
     setFlags(next);
     try {
       localStorage.setItem(key, JSON.stringify(next));
@@ -95,10 +101,20 @@ export const BewonerView: React.FC<IdentificatieViewProps> = ({ data, onChange }
           <FieldGroup label={renderLabelWithFlags('bewoner_email', t('bewoner.email') || 'E-mailadres')}>
             <input
               type="email"
+              autoComplete="new-password"
+              data-lpignore="true"
               className={`bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary w-full border border-transparent transition-all font-semibold ${getFieldBorder('bewoner_email')}`}
               value={data.algemeen.bewoner.email || ''}
               onChange={(e) => onChange('algemeen.bewoner.email', e.target.value)}
             />
+            {Boolean(data.algemeen.bewoner.email && (
+              data.algemeen.bewoner.email.toLowerCase().includes('inspector') ||
+              (data.algemeen.inspector.email && data.algemeen.bewoner.email.toLowerCase() === data.algemeen.inspector.email.toLowerCase())
+            )) && (
+              <p className="text-xs text-red-500 font-bold mt-1">
+                ⚠️ Let op: Dit veld is voor het e-mailadres van de bewoner. Inspecteur-gegevens kunnen hier niet gebruikt worden.
+              </p>
+            )}
           </FieldGroup>
 
           <div className="h-px bg-outline-variant/10 my-3" />

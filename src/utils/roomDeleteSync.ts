@@ -154,8 +154,10 @@ async function cleanupPhotoCaptureStorage(
 ): Promise<void> {
   const data = await loadPhotoCaptureFromStorage();
   const interior = { ...data.interior };
+  const interiorDetails = { ...(data.interiorDetails ?? {}) };
 
   delete interior[`${floorId}_${removedRoom}`];
+  delete interiorDetails[`${floorId}_${removedRoom}`];
 
   for (const { from, to } of renamedRooms) {
     const oldKey = `${floorId}_${from}`;
@@ -163,6 +165,10 @@ async function cleanupPhotoCaptureStorage(
     if (interior[oldKey]) {
       interior[newKey] = interior[oldKey];
       delete interior[oldKey];
+    }
+    if (interiorDetails[oldKey]) {
+      interiorDetails[newKey] = interiorDetails[oldKey];
+      delete interiorDetails[oldKey];
     }
   }
 
@@ -177,8 +183,13 @@ async function cleanupPhotoCaptureStorage(
       delete interior[key];
     }
   }
+  for (const key of Object.keys(interiorDetails)) {
+    if (!validKeys.has(key)) {
+      delete interiorDetails[key];
+    }
+  }
 
-  await savePhotoCaptureToStorage({ ...data, interior });
+  await savePhotoCaptureToStorage({ ...data, interior, interiorDetails });
 }
 
 /** Remove/renumber a room in Installatie and Photo Capture after House design saved. */

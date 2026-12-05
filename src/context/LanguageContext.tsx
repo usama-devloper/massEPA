@@ -55,6 +55,12 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   const t = useCallback<TranslateFn>(
     (key, vars) => {
       let text = resolveMessage(locale, key);
+      if (!text && locale !== 'en') {
+        text = resolveMessage('en', key);
+      }
+      if (!text) {
+        return '';
+      }
       if (vars) {
         for (const [name, value] of Object.entries(vars)) {
           text = text.replace(new RegExp(`\\{${name}\\}`, 'g'), String(value));

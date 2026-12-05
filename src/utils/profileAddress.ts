@@ -11,9 +11,9 @@ export const DEFAULT_BEOWNER_PROFILE = {
   phoneNumber: '06 12345678',
   addressParts: {
     straatnaam: 'Jaagmeent',
-    houseNumber: '175',
+    houseNumber: '1',
     toev: '',
-    postcode: '1356 AR',
+    postcode: '1356 AA',
     woonplaats: 'Almere',
   } satisfies ProfileAddressParts,
 };

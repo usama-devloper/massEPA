@@ -17,6 +17,7 @@ export type InteriorCategoryDetail = {
   doorIsolated?: boolean | null;
   glassType?: string;
   frameType?: string;
+  notApplicable?: boolean;
 };
 
 /** Per room id → category → door/window answers. */
@@ -36,9 +37,22 @@ export function emptyExteriorPhotos(): ExteriorPhotos {
   return { voor: [], achter: [], links: [], rechts: [] };
 }
 
+function isUrlAlienToActiveAddress(url: string): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const l = url.toLowerCase();
+  const addr = (typeof window !== 'undefined' ? localStorage.getItem('last_loaded_address') : null) || '';
+  const addrLower = addr.toLowerCase();
+  if (!addrLower) return false;
+
+  if (l.includes('jaagmeent') && !addrLower.includes('jaagmeent')) return true;
+  if (l.includes('bolacacia') && !addrLower.includes('bolacacia')) return true;
+  if (l.includes('fintstraat') && !addrLower.includes('fintstraat')) return true;
+  return false;
+}
+
 function sanitizeUrlList(urls: string[] | undefined): string[] {
   if (!Array.isArray(urls)) return [];
-  return urls.filter((u) => typeof u === 'string' && isPersistableFileUrl(u));
+  return urls.filter((u) => typeof u === 'string' && isPersistableFileUrl(u) && !isUrlAlienToActiveAddress(u));
 }
 
 export function sanitizeExteriorPhotos(exterior: Partial<ExteriorPhotos> | undefined): ExteriorPhotos {
@@ -67,7 +81,7 @@ export function sanitizeInteriorPhotos(interior: InteriorPhotos | undefined): In
   return out;
 }
 
-const VALID_FRAME_TYPES = new Set(['Hout', 'Hout of kunststof', 'Kunststof', 'Metaal']);
+const VALID_FRAME_TYPES = new Set(['Hout', 'Kunststof', 'Metaal']);
 const VALID_GLASS_TYPES = new Set([
   'HR++ Glas',
   'HR+++ Glas (Triple)',
@@ -98,6 +112,9 @@ function sanitizeInteriorCategoryDetails(
       }
       if (typeof raw.frameType === 'string' && VALID_FRAME_TYPES.has(raw.frameType)) {
         entry.frameType = raw.frameType;
+      }
+      if (raw.notApplicable === true) {
+        entry.notApplicable = true;
       }
 
       if (Object.keys(entry).length > 0) {
@@ -138,11 +155,25 @@ function normalizeStoredPayload(raw: unknown): PhotoCaptureStoredData | null {
   return { exterior, interior, interiorDetails, extraInteriorCategories };
 }
 
+export function getPhotoCaptureStorageKey(auditId?: string | null): string {
+  const aid = auditId || 
+    (typeof window !== 'undefined' ? (localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id')) : null);
+  if (aid && typeof aid === 'string' && aid.trim()) {
+    return `massEPA_photos_${aid.trim()}`;
+  }
+  const addr = typeof window !== 'undefined' ? localStorage.getItem('last_loaded_address') : null;
+  if (addr && typeof addr === 'string' && addr.trim()) {
+    const safe = addr.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+    return `massEPA_photos_${safe}`;
+  }
+  return PHOTO_CAPTURE_STORAGE_KEY;
+}
+
 /** Mirror exterior counts to localStorage for dashboard progress (small payload). */
-function mirrorExteriorForDashboard(exterior: ExteriorPhotos): void {
+function mirrorExteriorForDashboard(exterior: ExteriorPhotos, key: string = PHOTO_CAPTURE_STORAGE_KEY): void {
   try {
     localStorage.setItem(
-      PHOTO_CAPTURE_STORAGE_KEY,
+      key,
       JSON.stringify({ exterior }),
     );
   } catch {
@@ -150,20 +181,21 @@ function mirrorExteriorForDashboard(exterior: ExteriorPhotos): void {
   }
 }
 
-export async function loadPhotoCaptureFromStorage(): Promise<PhotoCaptureStoredData> {
+export async function loadPhotoCaptureFromStorage(auditId?: string | null): Promise<PhotoCaptureStoredData> {
+  const key = getPhotoCaptureStorageKey(auditId);
   try {
-    const fromIdb = await idbGet<PhotoCaptureStoredData>(PHOTO_CAPTURE_STORAGE_KEY);
+    const fromIdb = await idbGet<PhotoCaptureStoredData>(key);
     const normalized = normalizeStoredPayload(fromIdb);
     if (normalized) {
-      mirrorExteriorForDashboard(normalized.exterior);
+      mirrorExteriorForDashboard(normalized.exterior, key);
       return normalized;
     }
 
-    const legacyRaw = localStorage.getItem(PHOTO_CAPTURE_STORAGE_KEY);
+    const legacyRaw = localStorage.getItem(key);
     if (legacyRaw) {
       const legacy = normalizeStoredPayload(JSON.parse(legacyRaw));
       if (legacy) {
-        await idbPut(PHOTO_CAPTURE_STORAGE_KEY, legacy);
+        await idbPut(key, legacy);
         return legacy;
       }
     }
@@ -174,7 +206,8 @@ export async function loadPhotoCaptureFromStorage(): Promise<PhotoCaptureStoredD
   return { exterior: emptyExteriorPhotos(), interior: {}, interiorDetails: {}, extraInteriorCategories: {} };
 }
 
-export async function savePhotoCaptureToStorage(data: PhotoCaptureStoredData): Promise<void> {
+export async function savePhotoCaptureToStorage(data: PhotoCaptureStoredData, auditId?: string | null): Promise<void> {
+  const key = getPhotoCaptureStorageKey(auditId);
   const payload: PhotoCaptureStoredData = {
     exterior: sanitizeExteriorPhotos(data.exterior),
     interior: sanitizeInteriorPhotos(data.interior),
@@ -183,8 +216,19 @@ export async function savePhotoCaptureToStorage(data: PhotoCaptureStoredData): P
   };
 
   try {
-    await idbPut(PHOTO_CAPTURE_STORAGE_KEY, payload);
-    mirrorExteriorForDashboard(payload.exterior);
+    await idbPut(key, payload);
+    mirrorExteriorForDashboard(payload.exterior, key);
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function clearPhotoCaptureStorage(auditId?: string | null): Promise<void> {
+  const key = getPhotoCaptureStorageKey(auditId);
+  try {
+    const { idbDelete } = await import('./idbKv');
+    await idbDelete(key);
+    localStorage.removeItem(key);
   } catch {
     /* ignore */
   }

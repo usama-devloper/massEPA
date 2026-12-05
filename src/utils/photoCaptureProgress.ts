@@ -2,7 +2,7 @@ import {
   loadHouseDesignAlgemeenHints,
   loadHouseDesignPageRaw,
 } from '../storage/houseDesignPageData';
-import type { ExteriorPhotos, InteriorPhotos } from '../storage/photoCaptureData';
+import type { ExteriorPhotos, InteriorPhotos, InteriorCategoryDetails } from '../storage/photoCaptureData';
 import { buildInteriorFloorSections, getSelectedRoomsForFloor } from './interiorRoomsFromUpload';
 import { buildPhotoCaptureCategoryList } from './photoCaptureRooms';
 
@@ -18,6 +18,8 @@ export type PhotoCaptureProgressStats = {
 export function computePhotoCaptureProgress(
   exterior: ExteriorPhotos,
   interior: InteriorPhotos,
+  interiorDetails?: InteriorCategoryDetails,
+  extraInteriorCategories?: Record<string, string[]>,
 ): PhotoCaptureProgressStats {
   const exteriorTotal = EXTERIOR_IDS.length;
   const exteriorCompleted = EXTERIOR_IDS.filter((id) => (exterior[id]?.length ?? 0) > 0).length;
@@ -32,14 +34,22 @@ export function computePhotoCaptureProgress(
   for (const floor of floors) {
     for (const room of getSelectedRoomsForFloor(selection, floor)) {
       const roomId = `${floor}_${room}`;
-      const categories = buildPhotoCaptureCategoryList(room, roomId, {}, interior, {});
+      const categories = buildPhotoCaptureCategoryList(
+        room,
+        roomId,
+        extraInteriorCategories ?? {},
+        interior,
+        interiorDetails ?? {},
+      );
       if (categories.length === 0) continue;
 
       interiorTotal += 1;
-      const categoriesWithPhotos = categories.filter(
-        (category) => (interior[roomId]?.[category]?.length ?? 0) > 0,
-      ).length;
-      if (categoriesWithPhotos === categories.length) {
+      const categoriesComplete = categories.filter((category) => {
+        const isNotApplicable = interiorDetails?.[roomId]?.[category]?.notApplicable === true;
+        const hasPhotos = (interior[roomId]?.[category]?.length ?? 0) > 0;
+        return isNotApplicable || hasPhotos;
+      }).length;
+      if (categoriesComplete === categories.length) {
         interiorCompleted += 1;
       }
     }

@@ -57,11 +57,13 @@ function haversineMeters(a: GeoCoords, b: GeoCoords): number {
   return 2 * r * Math.asin(Math.sqrt(h));
 }
 
-/** Find street-side camera point facing the building (OpenStreetMap roads, no API key). */
+const GOOGLE_MAPS_API_KEY = (import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY || "";
+
+/** Find street-side camera point facing the building using OpenStreetMap roads or fallback. */
 async function estimateStreetCameraPoint(
   building: GeoCoords,
 ): Promise<{ camera: GeoCoords; heading: number } | null> {
-  // Rate limiting
+  // OpenStreetMap roads via Overpass (free, no API key needed, no billing errors)
   const now = Date.now();
   const waitTime = Math.max(0, MIN_REQUEST_INTERVAL - (now - lastOverpassRequest));
   if (waitTime > 0) {
@@ -144,8 +146,8 @@ function buildAddressOnlyPresentation(address: string): PropertyMapPresentation 
 }
 
 /**
- * Google Street View at the house — free embed, no API key.
- * Geocodes address, orients camera toward the building when possible.
+ * Google Street View at the house.
+ * Uses StreetViewSource.OUTDOOR camera point on the street facing the building.
  */
 export async function resolvePropertyMapPresentation(
   address: string,
@@ -170,10 +172,8 @@ export async function resolvePropertyMapPresentation(
     };
   }
 
-  return {
-    embedUrl: buildStreetViewEmbedUrl({ camera: building, heading: 0 }),
-    externalUrl: buildExternalStreetViewUrl(trimmed, building),
-  };
+  // Never pass camera = building coordinates, because building interior coordinates snap to indoor photospheres
+  return buildAddressOnlyPresentation(trimmed);
 }
 
 export function getAddressOnlyPropertyMap(address: string): PropertyMapPresentation | null {

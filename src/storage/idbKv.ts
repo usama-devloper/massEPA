@@ -59,3 +59,28 @@ export async function idbDelete(key: string): Promise<void> {
     db.close();
   }
 }
+
+export async function idbDeleteByPrefix(prefixes: string[]): Promise<void> {
+  if (!prefixes.length) return;
+  const db = await openDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      const req = store.getAllKeys();
+      req.onsuccess = () => {
+        const keys = req.result || [];
+        for (const k of keys) {
+          if (typeof k === 'string' && prefixes.some((p) => k.startsWith(p))) {
+            store.delete(k);
+          }
+        }
+      };
+      req.onerror = () => reject(req.error);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}

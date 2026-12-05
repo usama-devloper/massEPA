@@ -231,26 +231,6 @@ export const BackOfficeTopbar: React.FC<BackOfficeTopbarProps> = ({
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [isLanguageDropdownOpen, setIsLanguageDropdownOpen] = useState(false);
 
-  const [isSaving, setIsSaving] = useState(false);
-  const [showSuccess, setShowSuccess] = useState(false);
-
-  const handleSaveClick = async () => {
-    setIsSaving(true);
-    try {
-      if (onSave) {
-        await onSave();
-      } else {
-        await new Promise(resolve => setTimeout(resolve, 800));
-      }
-      setShowSuccess(true);
-      setTimeout(() => setShowSuccess(false), 2000);
-    } catch (err: any) {
-      alert(err.message || t('common.saveError') || 'Fout bij het opslaan van dossier');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
   return (
     <>
       <header className="h-16 bg-white border-b border-gray-100 flex items-center justify-between px-6 shrink-0 shadow-sm z-10 w-full">
@@ -275,34 +255,6 @@ export const BackOfficeTopbar: React.FC<BackOfficeTopbarProps> = ({
         
         <div className="flex items-center gap-4">
           {rightContent}
-
-          {currentView !== 'inventory' && currentView !== 'dashboard' && (
-            <button 
-              type="button"
-              onClick={handleSaveClick}
-              disabled={isSaving}
-              className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-xl font-bold text-xs uppercase tracking-wider hover:bg-primary/95 transition-all shadow-sm disabled:opacity-85 cursor-pointer"
-            >
-              {isSaving ? (
-                <>
-                  <Loader2 size={13} className="animate-spin" />
-                  <span>Opslaan...</span>
-                </>
-              ) : showSuccess ? (
-                <>
-                  <Check size={13} className="text-white animate-in zoom-in duration-150" />
-                  <span>Opgeslagen</span>
-                </>
-              ) : (
-                <>
-                  <Save size={13} />
-                  <span>Opslaan</span>
-                </>
-              )}
-            </button>
-          )}
-          
-          <div className="h-6 w-px bg-gray-200" />
           
           <div className="flex items-center gap-4 text-gray-500">
             {/* Language Selector Dropdown */}

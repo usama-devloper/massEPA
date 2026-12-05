@@ -41,13 +41,19 @@ const AlgemeenView: React.FC<AlgemeenViewProps> = ({ data, onChange, onAddGboT, 
 
   const toggleFlag = (fieldKey: string, status: 'red' | 'yellow' | 'green' | null) => {
     const current = flags[fieldKey];
-    const next = {
-      ...flags,
-      [fieldKey]: current === status ? null : status
-    };
+    const nextVal = current === status ? null : status;
+    const next = { ...flags };
+    if (nextVal === null) {
+      delete next[fieldKey];
+    } else {
+      next[fieldKey] = nextVal;
+    }
     setFlags(next);
     try {
       localStorage.setItem(`algemeen_flags_${data.clientId || 'default'}`, JSON.stringify(next));
+      if (data?.id && data.id !== (data.clientId || 'default')) {
+        localStorage.setItem(`algemeen_flags_${data.id}`, JSON.stringify(next));
+      }
     } catch (e) {
       console.error(e);
     }
@@ -79,7 +85,7 @@ const AlgemeenView: React.FC<AlgemeenViewProps> = ({ data, onChange, onAddGboT, 
   // Bulletproof localized translation resolver helper
   const getTranslation = (key: string, nlFallback: string, enFallback: string): string => {
     const res = t(key);
-    if (res === key) {
+    if (!res || res === key) {
       return locale === 'en' ? enFallback : nlFallback;
     }
     return res;

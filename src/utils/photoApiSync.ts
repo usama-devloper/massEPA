@@ -9,15 +9,39 @@ export async function uploadPhotoToAPI(
   scope: string,
   category: string,
   roomId?: string | null,
-  floorKey?: string | null
+  floorKey?: string | null,
+  auditId?: string | null
 ): Promise<string> {
-  // 1. Get active audit
+  // 1. Resolve active audit id
+  let targetAuditId = auditId || localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
+
+  // Try direct upload if auditId is known
+  if (targetAuditId) {
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      if (scope) formData.append('scope', scope);
+      if (category) formData.append('category', category);
+      if (roomId) formData.append('room_id', roomId);
+      if (floorKey) formData.append('floor_key', floorKey);
+
+      const response = await apiRequest(`/api/audits/${targetAuditId}/photos`, {
+        method: 'POST',
+        body: formData,
+      });
+      if (response && response.file_url) {
+        return response.file_url;
+      }
+    } catch (directErr) {
+      console.warn('[uploadPhotoToAPI] Direct upload failed, falling back to audit search:', directErr);
+    }
+  }
+
   const audits = await apiRequest('/api/audits', { method: 'GET' });
   if (!Array.isArray(audits) || audits.length === 0) {
     throw new Error('No active audit found');
   }
 
-  const targetAuditId = localStorage.getItem('active_audit_id');
   let activeAudit = null;
 
   if (targetAuditId) {
@@ -32,7 +56,7 @@ export async function uploadPhotoToAPI(
         const parsed = JSON.parse(alg);
         localAddress = (parsed.street || parsed.address || parsed.city || '').toLowerCase().trim();
       }
-    } catch {}
+    } catch { }
 
     if (localAddress) {
       activeAudit = audits.find((a: any) => {
@@ -44,6 +68,10 @@ export async function uploadPhotoToAPI(
 
   if (!activeAudit) {
     activeAudit = audits[0];
+  }
+  if (activeAudit?.id) {
+    localStorage.setItem('active_audit_id', activeAudit.id);
+    localStorage.setItem('mepa_active_audit_id', activeAudit.id);
   }
 
   // 2. Prepare multipart form data
@@ -64,16 +92,55 @@ export async function uploadPhotoToAPI(
 }
 
 /**
- * Deletes a photo from the backend API using its URL.
+ * Resolves the active audit ID using preferences, localStorage, or matching addresses.
+ */
+export async function resolveActiveAuditId(preferredAuditId?: string | null, fallbackAddress?: string | null): Promise<string | null> {
+  let targetAuditId = preferredAuditId || localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
+  if (targetAuditId && !targetAuditId.startsWith('cli_') && targetAuditId !== 'default') {
+    return targetAuditId;
+  }
+  try {
+    const audits = await apiRequest('/api/audits', { method: 'GET' });
+    if (Array.isArray(audits) && audits.length > 0) {
+      if (fallbackAddress) {
+        const clean = fallbackAddress.toLowerCase().trim();
+        const matched = audits.find((a: any) => {
+          const addr = (a.building_details?.adres || a.client?.address || '').toLowerCase().trim();
+          return clean && addr && (addr.includes(clean) || clean.includes(addr));
+        });
+        if (matched) return matched.id;
+      }
+      return audits[0].id;
+    }
+  } catch (err) {
+    console.warn('[resolveActiveAuditId] Failed to resolve audit ID:', err);
+  }
+  return null;
+}
+
+/**
+ * Deletes a photo from the backend API using its URL or photo ID.
  */
 export async function deletePhotoFromAPI(url: string): Promise<void> {
   if (!url || url.startsWith('data:') || url.startsWith('blob:')) {
     return; // Ignore local/unsaved photos
   }
   try {
-    const filename = url.split('/').pop() || '';
-    const photoId = filename.split('.')[0];
-    if (photoId) {
+    let photoId = '';
+    // Handle /api/photos/{id}/file or /api/photos/{id}
+    if (url.includes('/api/photos/')) {
+      const parts = url.split('/');
+      const idx = parts.indexOf('photos');
+      if (idx !== -1 && parts[idx + 1] && parts[idx + 1] !== 'file') {
+        photoId = parts[idx + 1].split('?')[0];
+      }
+    }
+    // Handle filename like /uploads/photos/folder/{id}.jpg
+    if (!photoId) {
+      const filename = url.split('/').pop() || '';
+      photoId = filename.split('.')[0].split('?')[0];
+    }
+    if (photoId && photoId !== 'file') {
       await apiRequest(`/api/photos/${photoId}`, { method: 'DELETE' });
     }
   } catch (err) {
@@ -94,28 +161,48 @@ export function getPhotoDisplayUrl(url: string): string {
   ) {
     return url;
   }
-  
+
+  const host = typeof window !== 'undefined' && window.location.hostname
+    ? `${window.location.protocol}//${window.location.hostname}:8000`
+    : 'http://localhost:8000';
+  const isDevPort = typeof window !== 'undefined' && Boolean(
+    window.location.port &&
+    window.location.port !== '8000' &&
+    window.location.port !== '80' &&
+    window.location.port !== '443'
+  );
+
+  // If already a relative uploads or api path
+  if (url.startsWith('/uploads/') || url.startsWith('uploads/')) {
+    const clean = url.startsWith('/') ? url : `/${url}`;
+    return isDevPort ? `${host}${clean}` : clean;
+  }
+  if (url.startsWith('/api/') || url.startsWith('api/')) {
+    const clean = url.startsWith('/') ? url : `/${url}`;
+    return isDevPort ? `${host}${clean}` : clean;
+  }
+
   // Handle /api/photos/ID/file format
   if (url.includes('/api/photos/')) {
     const parts = url.split('/');
     const fileIdx = parts.indexOf('photos');
     if (fileIdx !== -1 && parts[fileIdx + 1]) {
       const photoId = parts[fileIdx + 1];
-      const host = window.location.hostname ? `${window.location.protocol}//${window.location.hostname}:8000` : 'http://localhost:8000';
-      return `${host}/api/photos/${photoId}/file`;
+      const clean = `/api/photos/${photoId}/file`;
+      return isDevPort ? `${host}${clean}` : clean;
     }
   }
 
   // Extract photo ID from relative URL
   const filename = url.split('/').pop() || '';
   const photoId = filename.split('.')[0];
-  if (photoId && photoId !== 'file') {
-    const host = window.location.hostname ? `${window.location.protocol}//${window.location.hostname}:8000` : 'http://localhost:8000';
-    return `${host}/api/photos/${photoId}/file`;
+  if (photoId && photoId !== 'file' && photoId.length > 5) {
+    const clean = `/api/photos/${photoId}/file`;
+    return isDevPort ? `${host}${clean}` : clean;
   }
-  
-  const host = window.location.hostname ? `${window.location.protocol}//${window.location.hostname}:8000` : 'http://localhost:8000';
-  return `${host}${url.startsWith('/') ? '' : '/'}${url}`;
+
+  const clean = url.startsWith('/') ? url : `/${url}`;
+  return isDevPort ? `${host}${clean}` : clean;
 }
 
 export async function urlToFile(url: string, filename: string): Promise<File | null> {
@@ -178,7 +265,7 @@ export async function syncLocalDataToServer(): Promise<void> {
           const parsed = JSON.parse(alg);
           localAddress = (parsed.street || parsed.address || parsed.city || '').toLowerCase().trim();
         }
-      } catch {}
+      } catch { }
 
       if (localAddress) {
         activeAudit = audits.find((a: any) => {
@@ -218,7 +305,7 @@ export async function syncLocalDataToServer(): Promise<void> {
 
     // 2. Sync Offline Base64/Blob Photos from Photo Storage to Server Uploads
     const { loadPhotoCaptureFromStorage, savePhotoCaptureToStorage } = await import('../storage/photoCaptureData');
-    const localPhotos = await loadPhotoCaptureFromStorage();
+    const localPhotos = await loadPhotoCaptureFromStorage(activeAudit.id);
     let hasChanges = false;
 
     // Exterior photos sync
@@ -278,7 +365,7 @@ export async function syncLocalDataToServer(): Promise<void> {
     }
 
     if (hasChanges) {
-      await savePhotoCaptureToStorage(localPhotos);
+      await savePhotoCaptureToStorage(localPhotos, activeAudit.id);
     }
   } catch (err) {
     console.error('Failed to sync IndexedDB local data to server:', err);

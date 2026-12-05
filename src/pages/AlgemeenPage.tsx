@@ -15,6 +15,7 @@ import { useToast } from '../hooks/useToast';
 import { useLanguage } from '../context/LanguageContext';
 import { translateAlgemeenOption } from '../i18n/translateOptions';
 import { loadAlgemeenFromStorage, isApartmentBuildingType, saveAlgemeenToStorage } from '../storage/algemeenData';
+import { debouncedSyncAlgemeen, syncAlgemeenToAPI } from '../storage/bewonerAutoSync';
 import { AppSelect } from '../components/common/AppSelect';
 
 const FLOOR_COUNT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => ({
@@ -139,18 +140,24 @@ export function Algemeen({
 
   const [confirmedFields, setConfirmedFields] = useState<string[]>(() => {
     try {
+      if (Array.isArray(savedOnMount.confirmedFields)) {
+        return savedOnMount.confirmedFields;
+      }
+      const aid = localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
+      if (aid) {
+        const auditStored = localStorage.getItem(`algemeenConfirmedFields_${aid}`);
+        if (auditStored) return JSON.parse(auditStored);
+      }
       const stored = localStorage.getItem('algemeenConfirmedFields');
-      return stored ? JSON.parse(stored) : [];
+      if (stored) return JSON.parse(stored);
+      return [];
     } catch {
       return [];
     }
   });
 
-  const [prefilledFields] = useState<string[]>(() => {
-    const fields: string[] = [];
-    fields.push('buildingType');
-    fields.push('position');
-    fields.push('location');
+  const [prefilledFields, setPrefilledFields] = useState<string[]>(() => {
+    const fields: string[] = ['buildingType', 'position', 'location'];
     if (savedOnMount.numberOfFloors !== undefined && savedOnMount.numberOfFloors !== null) {
       fields.push('numberOfFloors');
     }
@@ -164,7 +171,17 @@ export function Algemeen({
     setConfirmedFields((prev) => {
       if (prev.includes(field)) return prev;
       const next = [...prev, field];
-      localStorage.setItem('algemeenConfirmedFields', JSON.stringify(next));
+      try {
+        localStorage.setItem('algemeenConfirmedFields', JSON.stringify(next));
+        const aid = localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
+        if (aid) {
+          localStorage.setItem(`algemeenConfirmedFields_${aid}`, JSON.stringify(next));
+        }
+      } catch {}
+      const curStorage = loadAlgemeenFromStorage();
+      const updatedStorage = { ...curStorage, confirmedFields: next };
+      saveAlgemeenToStorage(updatedStorage as any);
+      debouncedSyncAlgemeen(updatedStorage);
       return next;
     });
   };
@@ -198,6 +215,7 @@ export function Algemeen({
   // Update position when building type changes
   const handleBuildingTypeChange = (value: string) => {
     setBuildingType(value);
+    handleConfirmField('buildingType');
     if (!isApartmentBuildingType(value)) {
       setWhichFloor(null);
     }
@@ -217,6 +235,7 @@ export function Algemeen({
   // Update location when position changes
   const handlePositionChange = (value: string) => {
     setPosition(value);
+    handleConfirmField('position');
     const newLocationOptions = getLocationOptions(buildingType, value);
     if (newLocationOptions.length > 0) {
       setLocation(newLocationOptions[0]);
@@ -225,23 +244,73 @@ export function Algemeen({
     }
   };
 
-  // Restore App-level fields from saved snapshot
-  useEffect(() => {
-    if (parentHydratedRef.current) return;
-    parentHydratedRef.current = true;
+  const isInitialSyncMount = useRef(true);
 
-    const saved = loadAlgemeenFromStorage();
-    if (saved.hasFloorPlans === true || saved.hasFloorPlans === false) {
-      setHasFloorPlans(saved.hasFloorPlans);
+  // Restore App-level fields from saved snapshot and react to async audit hydration/reset
+  useEffect(() => {
+    const applyFromStorage = () => {
+      const saved = loadAlgemeenFromStorage();
+      if (saved.buildingType) setBuildingType(saved.buildingType);
+      if (saved.position) setPosition(saved.position);
+      if (saved.location) setLocation(saved.location);
+      if (saved.numberOfFloors !== undefined) setNumberOfFloors(saved.numberOfFloors ?? null);
+      if (typeof saved.city === 'string') setCity(saved.city);
+      if (saved.hasKelder !== undefined) setHasKelder(saved.hasKelder ?? null);
+      if (saved.hasKruipruimte !== undefined) setHasKruipruimte(saved.hasKruipruimte ?? null);
+      if (saved.whichFloor !== undefined) setWhichFloor(saved.whichFloor ?? null);
+
+      const nextPrefilled = ['buildingType', 'position', 'location'];
+      if (saved.numberOfFloors !== undefined && saved.numberOfFloors !== null) {
+        nextPrefilled.push('numberOfFloors');
+      }
+      if (saved.whichFloor) {
+        nextPrefilled.push('whichFloor');
+      }
+      setPrefilledFields(nextPrefilled);
+
+      if (Array.isArray(saved.confirmedFields)) {
+        setConfirmedFields(saved.confirmedFields);
+      }
+      if (saved.hasFloorPlans === true || saved.hasFloorPlans === false) {
+        setHasFloorPlans(saved.hasFloorPlans);
+      }
+      if (typeof saved.renovationStatus === 'string') setRenovationStatus(saved.renovationStatus);
+      if (typeof saved.renovationYear === 'string') setRenovationYear(saved.renovationYear);
+      if (typeof saved.bouwjaar === 'string') setBouwjaar(saved.bouwjaar);
+      if (typeof saved.floorArea === 'string') setFloorArea(saved.floorArea);
+      if (typeof saved.buurt === 'string') setBuurt(saved.buurt);
+      if (typeof saved.wijk === 'string') setWijk(saved.wijk);
+      if (typeof saved.gemeente === 'string') setGemeente(saved.gemeente);
+      if (typeof saved.gebouwhoogte === 'string') setGebouwhoogte(saved.gebouwhoogte);
+    };
+
+    if (!parentHydratedRef.current) {
+      parentHydratedRef.current = true;
+      const saved = loadAlgemeenFromStorage();
+      if (Array.isArray(saved.confirmedFields) && saved.confirmedFields.length > 0) {
+        setConfirmedFields((prev) => Array.from(new Set([...prev, ...(saved.confirmedFields || [])])));
+      }
+      if (saved.hasFloorPlans === true || saved.hasFloorPlans === false) {
+        setHasFloorPlans(saved.hasFloorPlans);
+      }
+      if (typeof saved.renovationStatus === 'string') setRenovationStatus(saved.renovationStatus);
+      if (typeof saved.renovationYear === 'string') setRenovationYear(saved.renovationYear);
+      if (typeof saved.bouwjaar === 'string') setBouwjaar(saved.bouwjaar);
+      if (typeof saved.floorArea === 'string') setFloorArea(saved.floorArea);
+      if (typeof saved.buurt === 'string') setBuurt(saved.buurt);
+      if (typeof saved.wijk === 'string') setWijk(saved.wijk);
+      if (typeof saved.gemeente === 'string') setGemeente(saved.gemeente);
+      if (typeof saved.gebouwhoogte === 'string') setGebouwhoogte(saved.gebouwhoogte);
     }
-    if (typeof saved.renovationStatus === 'string') setRenovationStatus(saved.renovationStatus);
-    if (typeof saved.renovationYear === 'string') setRenovationYear(saved.renovationYear);
-    if (typeof saved.bouwjaar === 'string') setBouwjaar(saved.bouwjaar);
-    if (typeof saved.floorArea === 'string') setFloorArea(saved.floorArea);
-    if (typeof saved.buurt === 'string') setBuurt(saved.buurt);
-    if (typeof saved.wijk === 'string') setWijk(saved.wijk);
-    if (typeof saved.gemeente === 'string') setGemeente(saved.gemeente);
-    if (typeof saved.gebouwhoogte === 'string') setGebouwhoogte(saved.gebouwhoogte);
+
+    const onHydrated = () => {
+      isInitialSyncMount.current = true;
+      applyFromStorage();
+    };
+    window.addEventListener('massEPA:auditHydrated', onHydrated);
+    return () => {
+      window.removeEventListener('massEPA:auditHydrated', onHydrated);
+    };
   }, []);
 
   useEffect(() => {
@@ -251,7 +320,7 @@ export function Algemeen({
   }, [buildingType, whichFloor]);
 
   useEffect(() => {
-    saveAlgemeenToStorage({
+    const dataToSave = {
       numberOfFloors,
       buildingType,
       position,
@@ -269,7 +338,14 @@ export function Algemeen({
       wijk,
       gemeente,
       gebouwhoogte,
-    });
+      confirmedFields,
+    };
+    saveAlgemeenToStorage(dataToSave);
+    if (isInitialSyncMount.current) {
+      isInitialSyncMount.current = false;
+      return;
+    }
+    debouncedSyncAlgemeen(dataToSave);
   }, [
     numberOfFloors,
     buildingType,
@@ -288,6 +364,7 @@ export function Algemeen({
     wijk,
     gemeente,
     gebouwhoogte,
+    confirmedFields,
   ]);
 
   // Validation function - checks if all required fields are filled
@@ -494,6 +571,7 @@ export function Algemeen({
                 onChange={handleBuildingTypeChange}
                 needsConfirmation={fieldNeedsConfirmation('buildingType')}
                 onOpen={() => handleConfirmField('buildingType')}
+                onConfirm={() => handleConfirmField('buildingType')}
                 options={BUILDING_TYPE_VALUES.map((value) => ({
                   value,
                   label: translateAlgemeenOption(value, t),
@@ -506,6 +584,7 @@ export function Algemeen({
                 onChange={handlePositionChange}
                 needsConfirmation={fieldNeedsConfirmation('position')}
                 onOpen={() => handleConfirmField('position')}
+                onConfirm={() => handleConfirmField('position')}
                 options={availablePositions.map((pos) => ({
                   value: pos,
                   label: translateAlgemeenOption(pos, t),
@@ -518,9 +597,13 @@ export function Algemeen({
               <AppSelect
                 label={locationLabel}
                 value={location}
-                onChange={setLocation}
+                onChange={(val) => {
+                  setLocation(val);
+                  handleConfirmField('location');
+                }}
                 needsConfirmation={fieldNeedsConfirmation('location')}
                 onOpen={() => handleConfirmField('location')}
+                onConfirm={() => handleConfirmField('location')}
                 options={availableLocations.map((loc) => ({
                   value: loc,
                   label: translateAlgemeenOption(loc, t),
@@ -533,9 +616,13 @@ export function Algemeen({
                   <AppSelect
                     label={t('algemeen.labels.startFloor')}
                     value={whichFloor ?? ''}
-                    onChange={(v) => setWhichFloor(v === '' ? null : v)}
+                    onChange={(v) => {
+                      setWhichFloor(v === '' ? null : v);
+                      handleConfirmField('whichFloor');
+                    }}
                     needsConfirmation={fieldNeedsConfirmation('whichFloor')}
                     onOpen={() => handleConfirmField('whichFloor')}
+                    onConfirm={() => handleConfirmField('whichFloor')}
                     placeholder={t('Select floor')}
                     searchable={false}
                     options={WHICH_FLOOR_VALUES.map((value) => ({
@@ -546,9 +633,13 @@ export function Algemeen({
                   <AppSelect
                     label={t('algemeen.labels.numberOfFloors')}
                     value={numberOfFloors === null ? '' : String(numberOfFloors)}
-                    onChange={(v) => setNumberOfFloors(v === '' ? null : parseInt(v, 10))}
+                    onChange={(v) => {
+                      setNumberOfFloors(v === '' ? null : parseInt(v, 10));
+                      handleConfirmField('numberOfFloors');
+                    }}
                     needsConfirmation={fieldNeedsConfirmation('numberOfFloors')}
                     onOpen={() => handleConfirmField('numberOfFloors')}
+                    onConfirm={() => handleConfirmField('numberOfFloors')}
                     placeholder={t('Select number of floors')}
                     searchable={false}
                     options={FLOOR_COUNT_OPTIONS}
@@ -558,9 +649,13 @@ export function Algemeen({
                 <AppSelect
                   label={t('algemeen.labels.numberOfFloors')}
                   value={numberOfFloors === null ? '' : String(numberOfFloors)}
-                  onChange={(v) => setNumberOfFloors(v === '' ? null : parseInt(v, 10))}
+                  onChange={(v) => {
+                    setNumberOfFloors(v === '' ? null : parseInt(v, 10));
+                    handleConfirmField('numberOfFloors');
+                  }}
                   needsConfirmation={fieldNeedsConfirmation('numberOfFloors')}
                   onOpen={() => handleConfirmField('numberOfFloors')}
+                  onConfirm={() => handleConfirmField('numberOfFloors')}
                   placeholder={t('Select number of floors')}
                   searchable={false}
                   options={FLOOR_COUNT_OPTIONS}
@@ -734,7 +829,41 @@ export function Algemeen({
 
       <StepContinueFooter
         visible={isComplete}
-        onClick={() => setCurrentStepHandler(Step.UPLOAD)}
+        onClick={async () => {
+          const allConfirmed = Array.from(new Set([...confirmedFields, ...prefilledFields]));
+          setConfirmedFields(allConfirmed);
+          try {
+            localStorage.setItem('algemeenConfirmedFields', JSON.stringify(allConfirmed));
+            const aid = localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
+            if (aid) {
+              localStorage.setItem(`algemeenConfirmedFields_${aid}`, JSON.stringify(allConfirmed));
+            }
+          } catch {}
+
+          const currentData = {
+            numberOfFloors,
+            buildingType,
+            position,
+            location,
+            hasFloorPlans,
+            city,
+            hasKelder,
+            hasKruipruimte,
+            whichFloor,
+            renovationStatus,
+            renovationYear,
+            bouwjaar,
+            floorArea,
+            buurt,
+            wijk,
+            gemeente,
+            gebouwhoogte,
+            confirmedFields: allConfirmed,
+          };
+          saveAlgemeenToStorage(currentData);
+          await syncAlgemeenToAPI(currentData);
+          setCurrentStepHandler(Step.UPLOAD);
+        }}
         label={t('algemeen.continueHouseDesign')}
       />
 

@@ -62,6 +62,7 @@ export const BackOfficeSidebar: React.FC<BackOfficeSidebarProps> = ({
     },
     { id: 'woningdossier' as ViewType, key: 'woningdossier', label: 'WoningDossier', icon: Layers },
     { id: 'invoersheet' as ViewType, key: 'invoersheet', label: 'Invoersheet', icon: FileDigit },
+    { id: 'invoersheet-v2' as ViewType, key: 'invoersheetV2', label: 'Invoersheet V2', icon: FileDigit },
   ];
 
   const isItemActive = (item: any) => {

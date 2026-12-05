@@ -217,6 +217,7 @@ export function translatePhotoCategory(
     'PV system - merk & type': 'photos.categories.pvSystemBrandType',
     'Tapwater system - brand & type': 'photos.categories.tapwaterSystemBrandType',
     'General View': 'photos.categories.generalView',
+    'Installation': 'photos.categories.installation',
     'Crawl space': 'photos.categories.crawlSpace',
     'Cooling system': 'photos.categories.coolingSystem',
   };

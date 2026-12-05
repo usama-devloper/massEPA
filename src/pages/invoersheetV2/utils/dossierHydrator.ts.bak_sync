@@ -1,0 +1,1404 @@
+export function harmonizeInstallationCardSpecs(cards: any[]): any[] {
+  if (!Array.isArray(cards)) return cards;
+
+  return cards.map(card => {
+    if (!card || !card.category || !Array.isArray(card.specs)) return card;
+
+    const specs = [...card.specs];
+
+    if (card.category === 'heating') {
+      let updated = specs.map(s => {
+        if (s.label === 'Merk & Type') return { ...s, label: 'Brand & Type' };
+        if (s.label === 'Watertemperatuur') return { ...s, label: 'Wateraanvoertemperatuur' };
+        return s;
+      });
+
+      const hasBcrg = updated.some(s => s.label.toLowerCase() === 'bcrg');
+      if (!hasBcrg) {
+        const brandIdx = updated.findIndex(s => s.label.toLowerCase().includes('brand') || s.label.toLowerCase().includes('merk'));
+        const insertIdx = brandIdx !== -1 ? brandIdx + 1 : 2;
+        updated.splice(insertIdx, 0, { label: 'BCRG', value: card.bcrg || '-', bcrg: card.bcrg || undefined, highlight: true });
+      }
+
+      const order = [
+        'systeem',
+        'brand & type',
+        'bcrg',
+        'type opwekker',
+        'distributiemedium',
+        'wateraanvoertemperatuur',
+        'afgiftesysteem',
+        'regeling'
+      ];
+
+      updated.sort((a, b) => {
+        const aIdx = order.indexOf(a.label.toLowerCase());
+        const bIdx = order.indexOf(b.label.toLowerCase());
+        if (aIdx !== -1 && bIdx !== -1) return aIdx - bIdx;
+        if (aIdx !== -1) return -1;
+        if (bIdx !== -1) return 1;
+        return 0;
+      });
+
+      return { ...card, specs: updated };
+    }
+
+    if (card.category === 'ventilation') {
+      let updated = specs.map(s => {
+        if (s.label === 'Merk & Type') return { ...s, label: 'Brand & Type' };
+        if (s.label === 'Type ventilator') return { ...s, label: 'Type elektromotor' };
+        return s;
+      });
+
+      const hasBcrg = updated.some(s => s.label.toLowerCase() === 'bcrg');
+      if (!hasBcrg) {
+        const brandIdx = updated.findIndex(s => s.label.toLowerCase().includes('brand') || s.label.toLowerCase().includes('merk'));
+        const insertIdx = brandIdx !== -1 ? brandIdx + 1 : 2;
+        updated.splice(insertIdx, 0, { label: 'BCRG', value: card.bcrg || '-', bcrg: card.bcrg || undefined, highlight: true });
+      }
+
+      if (!updated.some(s => s.label.toLowerCase() === 'opgave ventilatoren')) {
+        updated.push({ label: 'Opgave ventilatoren', value: 'Onbekend' });
+      }
+      if (!updated.some(s => s.label.toLowerCase() === 'type elektromotor')) {
+        updated.push({ label: 'Type elektromotor', value: 'Wisselstroom' });
+      }
+      if (!updated.some(s => s.label.toLowerCase() === 'natuurlijke ventilatie')) {
+        updated.push({ label: 'Natuurlijke ventilatie', value: 'Nee' });
+      }
+
+      const order = [
+        'systeem',
+        'brand & type',
+        'bcrg',
+        'ventilatiesysteem',
+        'subsysteem',
+        'luchtdichtheidsklasse',
+        'opgave ventilatoren',
+        'type elektromotor',
+        'natuurlijke ventilatie'
+      ];
+
+      updated.sort((a, b) => {
+        const aIdx = order.indexOf(a.label.toLowerCase());
+        const bIdx = order.indexOf(b.label.toLowerCase());
+        if (aIdx !== -1 && bIdx !== -1) return aIdx - bIdx;
+        if (aIdx !== -1) return -1;
+        if (bIdx !== -1) return 1;
+        return 0;
+      });
+
+      return { ...card, specs: updated };
+    }
+
+    if (card.category === 'cooling') {
+      let updated = specs.map(s => {
+        if (s.label === 'Merk & Type') return { ...s, label: 'Brand & Type' };
+        return s;
+      });
+
+      if (!updated.some(s => s.label.toLowerCase() === 'totaal gebruiksoppervlakte systeem')) {
+        const sysIdx = updated.findIndex(s => s.label.toLowerCase() === 'systeem');
+        const insertIdx = sysIdx !== -1 ? sysIdx + 1 : 1;
+        updated.splice(insertIdx, 0, { label: 'Totaal gebruiksoppervlakte systeem', value: '0 m2' });
+      }
+
+      const refDefaults: Record<string, string> = {
+        'systeem': 'Individueel',
+        'totaal gebruiksoppervlakte systeem': '0 m2',
+        'aantal opwekkers': 'Een',
+        'brand & type': '-',
+        'installatiejaar': '0',
+        'type opwekker': 'Compressiekoeling',
+        'expansie': 'Directe koeling in de ruimte (airconditioning)',
+        'totaal vermogen opwekker [kw]': '0',
+        'kwaliteitsverklaring koude opwekker': 'Nee',
+        'rendement / eer [-]': '0',
+        'code': '-',
+        'distributiemedium': 'Water',
+        'wateraanvoertemperatuur': 'Onbekend',
+        'hoofdcirculatiepomp': 'Onbekend',
+        'vermogen hoofdcirculatiepomp [w]': '0',
+        'aantal bouwlagen leidingen': '0',
+        'type afgiftesysteem': 'Vloerkoeling',
+        'type regeling afgiftesysteem': 'Standalone regeling'
+      };
+
+      const order = Object.keys(refDefaults);
+
+      for (const [key, defaultVal] of Object.entries(refDefaults)) {
+        if (!updated.some(s => s.label.toLowerCase() === key)) {
+          const title = key === 'totaal gebruiksoppervlakte systeem' ? 'Totaal gebruiksoppervlakte systeem'
+            : key === 'totaal vermogen opwekker [kw]' ? 'Totaal vermogen opwekker [kW]'
+            : key === 'rendement / eer [-]' ? 'Rendement / EER [-]'
+            : key === 'vermogen hoofdcirculatiepomp [w]' ? 'Vermogen hoofdcirculatiepomp [W]'
+            : key === 'type afgiftesysteem' ? 'Type Afgiftesysteem'
+            : key.charAt(0).toUpperCase() + key.slice(1);
+          updated.push({ label: title, value: defaultVal });
+        }
+      }
+
+      updated.sort((a, b) => {
+        const aIdx = order.indexOf(a.label.toLowerCase());
+        const bIdx = order.indexOf(b.label.toLowerCase());
+        if (aIdx !== -1 && bIdx !== -1) return aIdx - bIdx;
+        if (aIdx !== -1) return -1;
+        if (bIdx !== -1) return 1;
+        return 0;
+      });
+
+      return { ...card, specs: updated };
+    }
+
+    if (card.category === 'tapwater') {
+      let updated = specs.map(s => {
+        if (s.label === 'Merk & Type') return { ...s, label: 'Brand & Type' };
+        if (s.label === 'Type opwekker') return { ...s, label: 'Opwekker' };
+        if (s.label === 'Afgifte keuken') return { ...s, label: 'Afgiftesysteem keuken' };
+        if (s.label === 'Afgifte badkamer') return { ...s, label: 'Afgiftesysteem badkamer' };
+        return s;
+      });
+
+      const hasBcrg = updated.some(s => s.label.toLowerCase() === 'bcrg');
+      if (!hasBcrg) {
+        const brandIdx = updated.findIndex(s => s.label.toLowerCase().includes('brand') || s.label.toLowerCase().includes('merk'));
+        const insertIdx = brandIdx !== -1 ? brandIdx + 1 : 2;
+        updated.splice(insertIdx, 0, { label: 'BCRG', value: card.bcrg || '-', bcrg: card.bcrg || undefined, highlight: true });
+      }
+
+      if (!updated.some(s => s.label.toLowerCase() === 'aflevertemperatuur')) {
+        updated.push({ label: 'Aflevertemperatuur', value: 'Onbekend' });
+      }
+      if (!updated.some(s => s.label.toLowerCase() === 'circulatieleiding aanwezig')) {
+        updated.push({ label: 'Circulatieleiding aanwezig', value: 'Nee' });
+      }
+
+      const order = [
+        'systeem',
+        'brand & type',
+        'bcrg',
+        'opwekker',
+        'aflevertemperatuur',
+        'afgiftesysteem keuken',
+        'afgiftesysteem badkamer',
+        'circulatieleiding aanwezig'
+      ];
+
+      updated.sort((a, b) => {
+        const aIdx = order.indexOf(a.label.toLowerCase());
+        const bIdx = order.indexOf(b.label.toLowerCase());
+        if (aIdx !== -1 && bIdx !== -1) return aIdx - bIdx;
+        if (aIdx !== -1) return -1;
+        if (bIdx !== -1) return 1;
+        return 0;
+      });
+
+      return { ...card, specs: updated };
+    }
+
+    if (card.category === 'solar') {
+      // 1. Remove 'Systeem' if present (reference does not have Systeem for solar)
+      let updated = specs.filter(s => s.label.toLowerCase() !== 'systeem');
+
+      // 2. Normalize labels: 'Merk & Type' -> 'Brand & Type', 'Oriëntatie' -> 'Orientatie'
+      updated = updated.map(s => {
+        if (s.label === 'Merk & Type' || s.label.toLowerCase() === 'merk & type') {
+          return { ...s, label: 'Brand & Type', highlight: true };
+        }
+        if (s.label === 'Oriëntatie') {
+          return { ...s, label: 'Orientatie' };
+        }
+        if (s.label.toLowerCase() === 'brand & type') {
+          return { ...s, label: 'Brand & Type', highlight: true };
+        }
+        if (s.label.toLowerCase() === 'wattpiekvermogen') {
+          return { ...s, highlight: true };
+        }
+        return s;
+      });
+
+      // 3. Ensure BCRG is present with highlight: true and bcrg code
+      const bcrgSpec = updated.find(s => s.label.toLowerCase() === 'bcrg');
+      if (!bcrgSpec) {
+        updated.push({
+          label: 'BCRG',
+          value: card.bcrg || '-',
+          bcrg: card.bcrg || undefined,
+          highlight: true
+        });
+      } else {
+        bcrgSpec.highlight = true;
+        if (!bcrgSpec.bcrg && bcrgSpec.value && bcrgSpec.value !== '-') {
+          bcrgSpec.bcrg = bcrgSpec.value;
+        }
+      }
+
+      // 4. Ensure other reference fields exist if missing
+      if (!updated.some(s => s.label.toLowerCase() === 'hellingshoek')) {
+        updated.push({ label: 'Hellingshoek', value: '0' });
+      }
+      if (!updated.some(s => s.label.toLowerCase() === 'aantal')) {
+        updated.push({ label: 'Aantal', value: '0' });
+      }
+      if (!updated.some(s => s.label.toLowerCase() === 'orientatie' || s.label.toLowerCase() === 'oriëntatie')) {
+        updated.push({ label: 'Orientatie', value: 'Z' });
+      }
+      if (!updated.some(s => s.label.toLowerCase() === 'wattpiekvermogen')) {
+        updated.push({ label: 'Wattpiekvermogen', value: '0', highlight: true });
+      }
+      if (!updated.some(s => s.label.toLowerCase() === 'bouwintegratie')) {
+        updated.push({ label: 'Bouwintegratie', value: 'Niet geventileerd: zonder luchtspouw' });
+      }
+
+      // 5. Sort strictly according to reference order:
+      // 1. Brand & Type
+      // 2. BCRG
+      // 3. Hellingshoek
+      // 4. Aantal
+      // 5. Orientatie
+      // 6. Wattpiekvermogen
+      // 7. Bouwintegratie
+      const order = [
+        'brand & type',
+        'bcrg',
+        'hellingshoek',
+        'aantal',
+        'orientatie',
+        'wattpiekvermogen',
+        'bouwintegratie'
+      ];
+
+      updated.sort((a, b) => {
+        const aIdx = order.indexOf(a.label.toLowerCase().replace('oriëntatie', 'orientatie'));
+        const bIdx = order.indexOf(b.label.toLowerCase().replace('oriëntatie', 'orientatie'));
+        if (aIdx !== -1 && bIdx !== -1) return aIdx - bIdx;
+        if (aIdx !== -1) return -1;
+        if (bIdx !== -1) return 1;
+        return 0;
+      });
+
+      return {
+        ...card,
+        sectionTitle: card.sectionTitle ? card.sectionTitle.replace('Zonne-energie', 'Zonne-Energie') : 'Zonne-Energie',
+        specs: updated
+      };
+    }
+
+    return card;
+  });
+}
+
+
+import { ProjectDossier, BagIdentification, EnvelopeElement, InstallationSystem } from '../types';
+import { initialProjectDossier } from '../data/mockDossier';
+import { FacadeGeometry, KozijnDetail, FACADE_GEOMETRY_DATA } from '../data/facadeGeometryData';
+import { InteriorSpaceCard, SpacePhoto, INTERIOR_SPACES_DATA } from '../data/interiorSpacesData';
+import { InspectionData, User } from '../../backoffice/backofficeTypes';
+import { loadAppSnapshot } from '../../../storage/appSnapshot';
+import { loadAlgemeenFromStorage } from '../../../storage/algemeenData';
+import { loadPhotoCaptureFromStorage, PhotoCaptureStoredData } from '../../../storage/photoCaptureData';
+import { loadInstallatieFromStorage } from '../../../storage/installatieData';
+import { idbGet } from '../../../storage/idbKv';
+import { getPhotoDisplayUrl } from '../../../services/api';
+import { resolvePropertyMapPresentation } from '../../../utils/propertyMap';
+
+function getStoredInspectionData(): InspectionData | null {
+  try {
+    const raw = localStorage.getItem('mepa_inspection_data');
+    if (raw) return JSON.parse(raw);
+  } catch (e) {
+    console.warn('Failed to parse mepa_inspection_data from localStorage:', e);
+  }
+  return null;
+}
+
+function getStoredLegacyFormData(): any | null {
+  try {
+    const raw = localStorage.getItem('buildingID_formData');
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return null;
+}
+
+function normalizeRoomDisplayName(roomKey: string): { displayName: string; roomType: string; badge: string; icon: string } {
+  const upper = roomKey.trim().toUpperCase();
+  if (upper.includes('WOONKAMER') || upper.includes('LIVING')) {
+    return { displayName: 'Woonkamer', roomType: 'Woonkamer', badge: '(WOON)', icon: 'Home' };
+  }
+  if (upper.includes('KEUKEN') || upper.includes('KITCHEN')) {
+    return { displayName: 'Keuken', roomType: 'Keuken', badge: '(KEUK)', icon: 'Layers' };
+  }
+  if (upper.includes('SLAAPKAMER') || upper.includes('BEDROOM')) {
+    const match = upper.match(/\d+/);
+    const num = match ? ` ${match[0]}` : '';
+    return { displayName: `Slaapkamer${num}`, roomType: 'Slaapkamer', badge: '(SLAAP)', icon: 'Layers' };
+  }
+  if (upper.includes('BADKAMER') || upper.includes('BATHROOM')) {
+    return { displayName: 'Badkamer', roomType: 'Badkamer', badge: '(BAD)', icon: 'Droplets' };
+  }
+  if (upper.includes('HAL') || upper.includes('HALL') || upper.includes('ENTREE') || upper.includes('GANG')) {
+    return { displayName: 'Hal', roomType: 'Hal', badge: '(HAL)', icon: 'DoorClosed' };
+  }
+  if (upper.includes('MK') || upper.includes('METER')) {
+    return { displayName: 'Meterkast', roomType: 'Meterkast', badge: '(MK)', icon: 'Zap' };
+  }
+  if (upper.includes('WC') || upper.includes('TOILET')) {
+    return { displayName: 'Toilet', roomType: 'Toilet', badge: '(WC)', icon: 'Droplets' };
+  }
+  if (upper.includes('ZOLDER') || upper.includes('ATTIC')) {
+    return { displayName: 'Zolder', roomType: 'Zolder', badge: '(ZOL)', icon: 'Home' };
+  }
+  if (upper.includes('BERGING') || upper.includes('STORAGE')) {
+    return { displayName: 'Berging', roomType: 'Berging', badge: '(BERG)', icon: 'Layers' };
+  }
+  if (upper.includes('WASRUIMTE') || upper.includes('LAUNDRY')) {
+    return { displayName: 'Wasruimte', roomType: 'Wasruimte', badge: '(WAS)', icon: 'Droplets' };
+  }
+  if (upper.includes('EETKAMER') || upper.includes('DINING')) {
+    return { displayName: 'Eetkamer', roomType: 'Eetkamer', badge: '(EET)', icon: 'Layers' };
+  }
+  if (upper.includes('AANBOUW')) {
+    return { displayName: 'Aanbouw', roomType: 'Aanbouw', badge: '(AAN)', icon: 'Building2' };
+  }
+  if (upper.includes('DAKKAPEL')) {
+    return { displayName: 'Dakkapel', roomType: 'Dakkapel', badge: '(DAK)', icon: 'Home' };
+  }
+  if (upper.includes('SERRE')) {
+    return { displayName: 'Serre', roomType: 'Serre', badge: '(SER)', icon: 'Sun' };
+  }
+  if (upper.includes('TECHNICAL') || upper.includes('TECHNISCH')) {
+    return { displayName: 'Technische Ruimte', roomType: 'Technische Ruimte', badge: '(TECH)', icon: 'Cpu' };
+  }
+  return { 
+    displayName: roomKey.charAt(0).toUpperCase() + roomKey.slice(1), 
+    roomType: roomKey, 
+    badge: `(${roomKey.substring(0, 4).toUpperCase()})`, 
+    icon: 'Layers' 
+  };
+}
+
+export function parseDutchAddress(raw?: string | null): { street: string; houseNumber: string; postalCode: string; city: string } {
+  if (!raw) return { street: '', houseNumber: '', postalCode: '', city: '' };
+  let str = raw.trim();
+
+  // Extract postal code if present (e.g. 1356 AA or 1356AA)
+  let postalCode = '';
+  const pcMatch = str.match(/\b(\d{4}\s?[A-Za-z]{2})\b/);
+  if (pcMatch) {
+    postalCode = pcMatch[1].replace(/(\d{4})([A-Za-z]{2})/, '$1 $2').toUpperCase();
+    str = str.replace(pcMatch[0], ' ');
+  }
+
+  // Remove commas and normalize spaces
+  str = str.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+
+  // Match street name and house number: e.g. "Jaagmeent 1 Almere" or "Jaagmeent 1"
+  const m = str.match(/^([A-Za-zÀ-ÿ\s.\-]+?)\s+(\d+[A-Za-z0-9\-\/]*)(?:\s+(.*))?$/);
+  if (m) {
+    const street = m[1].trim();
+    const houseNumber = m[2].trim();
+    const city = (m[3] || '').trim();
+    return { street, houseNumber, postalCode, city };
+  }
+
+  return { street: str, houseNumber: '', postalCode, city: '' };
+}
+
+/**
+ * Synchronous initial state constructor to avoid mock flicker while IndexedDB loads.
+ */
+export function createInitialDossier(
+  inspectionData?: InspectionData,
+  userProfile?: User | null
+): ProjectDossier {
+  const d: ProjectDossier = JSON.parse(JSON.stringify(initialProjectDossier));
+  const insp = inspectionData || getStoredInspectionData();
+
+  if (insp && (!insp.interiorSpacesData || insp.interiorSpacesData.length === 0)) {
+    const fpq = (insp as any)?.building_details?.floorplan_questions;
+    if (fpq) {
+      try {
+        const parsedFpq = typeof fpq === 'string' ? JSON.parse(fpq) : fpq;
+        if (Array.isArray(parsedFpq.interiorSpacesData) && parsedFpq.interiorSpacesData.length > 0) {
+          insp.interiorSpacesData = parsedFpq.interiorSpacesData;
+        }
+        if (Array.isArray(parsedFpq.facadesData) && parsedFpq.facadesData.length > 0) {
+          insp.facadesData = parsedFpq.facadesData;
+        }
+        if (parsedFpq.v2Dossier?.protocolVersion) {
+          insp.protocolVersion = parsedFpq.v2Dossier.protocolVersion;
+        }
+      } catch (e) {}
+    }
+  }
+  const legacyForm = getStoredLegacyFormData();
+  const algemeen = loadAlgemeenFromStorage();
+
+  const isRealAudit = Boolean(insp && (insp.id || insp.clientId || insp.algemeen?.woning?.adres));
+  const clientId = insp?.clientId || (insp as any)?.id || (insp?.algemeen?.woning?.adres ? encodeURIComponent(insp.algemeen.woning.adres) : 'default');
+  const targetAddress = insp?.algemeen?.woning?.adres || (isRealAudit ? '' : (legacyForm?.address || legacyForm?.straatnaam || ''));
+
+  // Clean stale global streetview_url key
+  try {
+    localStorage.removeItem('streetview_url');
+  } catch (e) {}
+
+  try {
+    const savedCustomDossier = localStorage.getItem(`invoersheet_v2_dossier_${clientId}`);
+    if (savedCustomDossier) {
+      const parsed = JSON.parse(savedCustomDossier);
+      if (parsed && parsed.bag && parsed.bag.address) {
+        // Only use saved dossier if it belongs to this address or if scoped to specific audit
+        const isMatchingAddress = !targetAddress || Boolean(
+          parsed.bag?.address &&
+          (parsed.bag.address.toLowerCase().includes(targetAddress.toLowerCase()) || 
+           targetAddress.toLowerCase().includes(parsed.bag.address.toLowerCase()))
+        );
+
+        if (isMatchingAddress) {
+          // Sanitize any previously duplicated/mangled address fields in cached dossier
+          const clean = parseDutchAddress(`${parsed.bag.address} ${parsed.bag.houseNumber || ''}`);
+          if (clean.street) {
+            parsed.bag.address = clean.street;
+            if (clean.houseNumber) parsed.bag.houseNumber = clean.houseNumber;
+            if (clean.postalCode) parsed.bag.postalCode = clean.postalCode;
+            if (clean.city) parsed.bag.city = clean.city;
+          }
+          if (parsed.streetviewUrl && parsed.streetviewUrl.includes('output=svembed') && !parsed.streetviewUrl.includes('cbll=')) {
+            parsed.streetviewUrl = undefined;
+            if (parsed.bag) parsed.bag.streetviewUrl = undefined;
+          }
+          if (insp?.interiorSpacesData && insp.interiorSpacesData.length > 0) {
+            parsed.interiorSpacesData = insp.interiorSpacesData;
+          }
+          if (insp?.facadesData && insp.facadesData.length > 0) {
+            parsed.facadesData = insp.facadesData;
+          }
+          return parsed;
+        }
+      }
+    }
+  } catch (e) {}
+
+  // 1. BAG / Address resolution
+  const rawAdres = insp?.algemeen?.woning?.adres || (isRealAudit ? '' : (legacyForm?.address || legacyForm?.straatnaam || d.bag.address));
+  const parsed = parseDutchAddress(rawAdres);
+
+  const street = parsed.street || rawAdres || (isRealAudit ? '' : d.bag.address);
+  const houseNum = parsed.houseNumber || (isRealAudit ? '' : (legacyForm?.houseNumber || d.bag.houseNumber));
+  const city = parsed.city || insp?.algemeen?.woning?.plaats || (isRealAudit ? '' : (legacyForm?.woonplaats || algemeen.city || d.bag.city));
+  const postcode = parsed.postalCode || insp?.algemeen?.woning?.postcode || (isRealAudit ? '' : (legacyForm?.postcode || d.bag.postalCode));
+  const pandId = insp?.algemeen?.woning?.pandId || (isRealAudit ? '' : d.bag.pandId);
+  const vboId = insp?.algemeen?.woning?.vboId || (isRealAudit ? '' : d.bag.vboId);
+  const bouwjaar = Number(insp?.algemeen?.woning?.bouwjaar || (isRealAudit ? 0 : (algemeen.bouwjaar || d.bag.constructionYear))) || d.bag.constructionYear;
+  const floorAreaVal = insp?.algemeen?.technical?.gboTs?.[0] || (isRealAudit ? '' : algemeen.floorArea) || `${d.bag.usableAreaAg}`;
+  const floorArea = parseFloat(floorAreaVal) || d.bag.usableAreaAg;
+  const buildingType = insp?.algemeen?.woning?.gebouwtype || (isRealAudit ? '' : algemeen.buildingType) || d.bag.buildingType;
+
+  const fullAddr = `${street} ${houseNum}, ${postcode} ${city}`.replace(/\s+/g, ' ').trim();
+  const auditKey = insp?.id || insp?.clientId || '';
+  const houseKey = (pandId && pandId !== '0034100000029155' ? pandId : fullAddr).toLowerCase().trim();
+  const auditSpecificSv = fullAddr ? localStorage.getItem(`streetview_url_${fullAddr.toLowerCase().trim()}`) : null;
+
+  let streetview = (insp as any)?.streetviewUrl || (insp as any)?.streetview_url || (insp as any)?.building_details?.streetview_url || auditSpecificSv || '';
+  if (streetview && (!streetview.includes('cbll=') && (streetview.includes('output=svembed') || !streetview.includes('maps.google')))) {
+    streetview = '';
+  }
+
+  d.bag = {
+    ...d.bag,
+    address: street,
+    houseNumber: houseNum || (isRealAudit ? '' : d.bag.houseNumber),
+    postalCode: postcode,
+    city: city,
+    pandId: pandId,
+    vboId: vboId,
+    constructionYear: bouwjaar,
+    usableAreaAg: floorArea,
+    buildingType: buildingType,
+    floorsCount: (isRealAudit ? 2 : (algemeen.numberOfFloors || d.bag.floorsCount)),
+    streetviewUrl: streetview || undefined,
+  };
+
+  d.streetviewUrl = streetview || undefined;
+
+  // 2. Bewoner
+  d.bewoner = {
+    name: insp?.algemeen?.bewoner?.persoon || (isRealAudit ? '' : (legacyForm?.fullName || d.bewoner?.name || '')),
+    contact: insp?.algemeen?.bewoner?.telefoon || (isRealAudit ? '' : (legacyForm?.phoneNumber || d.bewoner?.contact || '')),
+    email: insp?.algemeen?.bewoner?.email || (isRealAudit ? '' : (legacyForm?.email || d.bewoner?.email || '')),
+    address: insp?.algemeen?.bewoner?.adres || street || (isRealAudit ? '' : (d.bewoner?.address || '')),
+    postcode: insp?.algemeen?.bewoner?.postcode || postcode || (isRealAudit ? '' : (d.bewoner?.postcode || '')),
+    plaats: insp?.algemeen?.bewoner?.plaats || city || (isRealAudit ? '' : (d.bewoner?.plaats || '')),
+  };
+
+  // 2b. BID Intern
+  d.bidIntern = {
+    fullName: insp?.algemeen?.bidIntern?.fullName || '-',
+    phoneNumber: insp?.algemeen?.bidIntern?.phoneNumber || '-',
+    email: insp?.algemeen?.bidIntern?.email || '-',
+    contactAddress: insp?.algemeen?.bidIntern?.contactAddress || '-',
+  };
+
+  // 3. Inspector
+  d.inspector = {
+    name: insp?.algemeen?.inspector?.adviseur || userProfile?.full_name || localStorage.getItem('user_name') || d.inspector?.name || '',
+    contact: insp?.algemeen?.inspector?.telefoon || d.inspector?.contact || '',
+    email: insp?.algemeen?.inspector?.email || userProfile?.email || localStorage.getItem('user_email') || d.inspector?.email || '',
+    address: insp?.algemeen?.inspector?.adres || d.inspector?.address || '',
+    postcode: insp?.algemeen?.inspector?.postcode || d.inspector?.postcode || '',
+    plaats: insp?.algemeen?.inspector?.plaats || d.inspector?.plaats || '',
+  };
+
+  d.inspectionDate = insp?.algemeen?.inspector?.opnamedatum || d.inspectionDate;
+  d.invoerdatum = insp?.algemeen?.inspector?.invoerdatum || d.invoerdatum;
+  d.protocolVersion = insp?.algemeen?.inspector?.opnameprotocol || insp?.protocolVersion || d.protocolVersion || 'NTA 8800:2024';
+
+  // 4. General Details
+  d.generalDetails = {
+    bouwfase: insp?.algemeen?.woning?.bouwfase || 'Bestaande bouw',
+    opnametype: insp?.algemeen?.woning?.opname || 'Basisopname',
+    gebouwtype: insp?.algemeen?.woning?.gebouwtype || buildingType || 'Woonhuis',
+    subtype: insp?.algemeen?.woning?.subtype || 'Eengezinswoning',
+    daktypeLigging: insp?.algemeen?.woning?.daktype || 'Zadeldek',
+    daktype: insp?.algemeen?.woning?.daktype || 'pitchedRoof',
+    ligging: insp?.algemeen?.woning?.ligging || 'groundFloorUnit',
+    gebouwhoogte: insp?.algemeen?.woning?.gebouwhoogte || (isRealAudit ? '8.5' : (algemeen.gebouwhoogte || '8.5')),
+    complex: insp?.algemeen?.woning?.technischComplex || (insp?.algemeen?.woning as any)?.complex || '1690',
+    financieelComplex: insp?.algemeen?.woning?.financieelComplex || '-',
+    gemeente: insp?.algemeen?.woning?.gemeent || city || 'Almere',
+    wijk: insp?.algemeen?.woning?.wijk || 'Waterwijk',
+    svbStatus: insp?.algemeen?.woning?.svbStatus || 'Continue exploitation',
+    bron: insp?.algemeen?.woning?.bron || 'BAG',
+  };
+
+  // 5. Technical Details
+  d.technicalDetails = {
+    vloerConstructie: insp?.algemeen?.woning?.floorConstructieType || 'Heavy',
+    wandConstructie: insp?.algemeen?.woning?.wallConstructieType || 'Heavy',
+    leidingdoorvoeren: insp?.algemeen?.technical?.leidingdoorvoeren || 'Aanwezig',
+    aantal: insp?.algemeen?.technical?.aantal || '1',
+    avr: insp?.algemeen?.technical?.avr || '1',
+    gbo1: {
+      l: insp?.algemeen?.technical?.gboTsLength?.[0] ?? '',
+      w: insp?.algemeen?.technical?.gboTsWidth?.[0] ?? '',
+      a: insp?.algemeen?.technical?.gboTs?.[0] ?? `${floorArea}`,
+    },
+    gbo2: {
+      l: insp?.algemeen?.technical?.gboTsLength?.[1] ?? '',
+      w: insp?.algemeen?.technical?.gboTsWidth?.[1] ?? '',
+      a: insp?.algemeen?.technical?.gboTs?.[1] ?? '',
+    },
+    gbo3: {
+      l: insp?.algemeen?.technical?.gboTsLength?.[2] ?? '',
+      w: insp?.algemeen?.technical?.gboTsWidth?.[2] ?? '',
+      a: insp?.algemeen?.technical?.gboTs?.[2] ?? '',
+    }
+  };
+
+  // Rehydrate locally saved edits from localStorage if available
+  const cid = insp?.clientId || insp?.id || 'default';
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const rawStored = (cid && cid !== 'default') ? localStorage.getItem(`invoersheet_v2_dossier_${cid}`) : null;
+      if (rawStored) {
+        const stored = JSON.parse(rawStored);
+        if (stored && typeof stored === 'object') {
+          if (stored.bewoner) d.bewoner = { ...d.bewoner, ...stored.bewoner };
+          if (stored.bag) d.bag = { ...d.bag, ...stored.bag };
+          if (stored.generalDetails) d.generalDetails = { ...d.generalDetails, ...stored.generalDetails };
+          if (stored.technicalDetails) d.technicalDetails = { ...d.technicalDetails, ...stored.technicalDetails };
+          if (stored.inspector) d.inspector = { ...d.inspector, ...stored.inspector };
+          if (stored.bidIntern) d.bidIntern = { ...d.bidIntern, ...stored.bidIntern };
+          if (stored.inspectorCertNumber) d.inspectorCertNumber = stored.inspectorCertNumber;
+          if (stored.certificationInstitute) d.certificationInstitute = stored.certificationInstitute;
+          if (stored.inspectionDate) d.inspectionDate = stored.inspectionDate;
+          if (stored.invoerdatum) d.invoerdatum = stored.invoerdatum;
+        }
+      }
+    } catch (e) {}
+  }
+
+  // Map constructions to envelope
+  if (insp?.constructies && Array.isArray(insp.constructies) && insp.constructies.length > 0) {
+    d.envelope = insp.constructies.map((c: any, idx: number) => {
+      const typeLower = (c.type || 'gevel').toLowerCase();
+      const validTypes = ['gevel', 'dak', 'vloer', 'paneel', 'raam', 'deur'];
+      const mappedType = validTypes.includes(typeLower) ? typeLower : 'gevel';
+      const displayPhoto = c.photoUrl ? getPhotoDisplayUrl(c.photoUrl) : undefined;
+      return {
+        id: c.id || `env-${idx + 1}`,
+        code: c.code || c.naam || `EL-${idx + 1}`,
+        name: c.naam || `Element ${idx + 1}`,
+        type: mappedType as any,
+        orientation: c.orientation || 'Z',
+        area: parseFloat(c.oppervlakte || c.area) || 0,
+        rc: parseFloat(c.rc) || undefined,
+        uValue: parseFloat(c.uWaarde || c.uNiet) || undefined,
+        insulationType: c.isolatie || undefined,
+        insulationThicknessMm: parseFloat(c.dikte) || undefined,
+        inspectionPhotoUrl: displayPhoto,
+        verified: true,
+        notes: c.locatie || ''
+      };
+    });
+  } else if (isRealAudit) {
+    // Clear mock photos from initial envelope for a real audit
+    d.envelope = d.envelope.map(el => ({ ...el, inspectionPhotoUrl: undefined }));
+  }
+
+  if (insp?.facadesData && insp.facadesData.length > 0) {
+    d.facadesData = insp.facadesData;
+  }
+  if (insp?.interiorSpacesData && insp.interiorSpacesData.length > 0) {
+    d.interiorSpacesData = insp.interiorSpacesData;
+  }
+
+  return d;
+}
+
+/**
+ * Full asynchronous hydrator that reads IndexedDB, active inspection photos,
+ * exterior & interior photo state, uploaded floor plans, and resolves Street View.
+ */
+export async function hydrateDossier(
+  inspectionData?: InspectionData,
+  userProfile?: User | null,
+  currentDossier?: ProjectDossier
+): Promise<ProjectDossier> {
+  const insp = inspectionData || getStoredInspectionData();
+
+  if (insp && (!insp.interiorSpacesData || insp.interiorSpacesData.length === 0)) {
+    const fpq = (insp as any)?.building_details?.floorplan_questions;
+    if (fpq) {
+      try {
+        const parsedFpq = typeof fpq === 'string' ? JSON.parse(fpq) : fpq;
+        if (Array.isArray(parsedFpq.interiorSpacesData) && parsedFpq.interiorSpacesData.length > 0) {
+          insp.interiorSpacesData = parsedFpq.interiorSpacesData;
+        }
+        if (Array.isArray(parsedFpq.facadesData) && parsedFpq.facadesData.length > 0) {
+          insp.facadesData = parsedFpq.facadesData;
+        }
+        if (parsedFpq.v2Dossier?.protocolVersion) {
+          insp.protocolVersion = parsedFpq.v2Dossier.protocolVersion;
+        }
+      } catch (e) {}
+    }
+  }
+  const initial = createInitialDossier(inspectionData, userProfile);
+  const isRealAudit = Boolean(insp && (insp.id || insp.clientId || insp.algemeen?.woning?.adres));
+
+  // If currentDossier matches initial address, preserve in-memory user edits; otherwise use fresh initial
+  const base = currentDossier && initial.bag?.address && currentDossier.bag?.address &&
+    (currentDossier.bag.address.toLowerCase().includes(initial.bag.address.toLowerCase()) ||
+     initial.bag.address.toLowerCase().includes(currentDossier.bag.address.toLowerCase()))
+      ? JSON.parse(JSON.stringify(currentDossier))
+      : initial;
+
+  const clientId = insp?.clientId || (insp as any)?.id || 'default';
+
+  // Always remove stale global streetview_url key
+  try {
+    localStorage.removeItem('streetview_url');
+  } catch (e) {}
+
+  // Load from IndexedDB
+  let appSnapshot: any = null;
+  let photoCapture: PhotoCaptureStoredData | null = null;
+  try {
+    appSnapshot = await loadAppSnapshot();
+  } catch (e) {}
+
+  try {
+    photoCapture = await loadPhotoCaptureFromStorage();
+  } catch (e) {}
+
+  const algemeen = loadAlgemeenFromStorage();
+  const installatie = loadInstallatieFromStorage();
+
+  // 1. Refine BAG / Address & Bewoner from AppSnapshot ONLY if appSnapshot matches this house
+  const targetAddr = base.bag.address || insp?.algemeen?.woning?.adres || '';
+  const appSnapshotAddr = appSnapshot?.profile?.address || appSnapshot?.profile?.straatnaam || '';
+  const appSnapshotMatches = Boolean(
+    !isRealAudit || (
+      appSnapshotAddr && targetAddr &&
+      (targetAddr.toLowerCase().includes(appSnapshotAddr.toLowerCase()) ||
+       appSnapshotAddr.toLowerCase().includes(targetAddr.toLowerCase()))
+    )
+  );
+
+  if (!isRealAudit && appSnapshot?.profile) {
+    const prof = appSnapshot.profile;
+    const bld = appSnapshot.building || {};
+
+    const rawAddr = prof.address || prof.straatnaam || base.bag.address;
+    const parsed = parseDutchAddress(rawAddr);
+
+    base.bag.address = parsed.street || base.bag.address;
+    base.bag.houseNumber = parsed.houseNumber || prof.houseNumber || base.bag.houseNumber;
+    base.bag.postalCode = parsed.postalCode || prof.postcode || base.bag.postalCode;
+    base.bag.city = parsed.city || prof.woonplaats || algemeen.city || base.bag.city;
+    if (bld.bouwjaar) base.bag.constructionYear = parseInt(bld.bouwjaar, 10) || base.bag.constructionYear;
+    if (bld.floorArea) base.bag.usableAreaAg = parseFloat(bld.floorArea) || base.bag.usableAreaAg;
+    if (algemeen.buildingType) base.bag.buildingType = algemeen.buildingType;
+    if (algemeen.numberOfFloors) base.bag.floorsCount = algemeen.numberOfFloors;
+
+    if (base.bewoner) {
+      base.bewoner.name = base.bewoner.name || prof.fullName;
+      base.bewoner.contact = base.bewoner.contact || prof.phoneNumber;
+      base.bewoner.email = base.bewoner.email || prof.email;
+      base.bewoner.address = base.bewoner.address || base.bag.address;
+      base.bewoner.postcode = base.bewoner.postcode || base.bag.postalCode;
+      base.bewoner.plaats = base.bewoner.plaats || base.bag.city;
+    }
+  }
+
+  // 2. Resolve Street View URL (Google Street View 360° Panorama)
+  
+function isJaagmeent1Address(addr?: string | null): boolean {
+  if (!addr) return false;
+  const l = addr.toLowerCase();
+  return /\bjaagmeent\s+1\b/i.test(l) && !/\bjaagmeent\s+1\d+/i.test(l);
+}
+
+const isGoogleStreetViewUrl = (url?: string | null): boolean => {
+    if (!url || typeof url !== 'string') return false;
+    const lower = url.toLowerCase();
+    if (
+      lower.startsWith('data:') ||
+      lower.startsWith('blob:') ||
+      lower.includes('/uploads/') ||
+      lower.includes('/images/') ||
+      lower.endsWith('.jpg') ||
+      lower.endsWith('.jpeg') ||
+      lower.endsWith('.png') ||
+      lower.endsWith('.webp')
+    ) {
+      return false;
+    }
+    return lower.includes('maps.google.') || lower.includes('google.com/maps') || lower.includes('output=svembed') || lower.includes('layer=c');
+  };
+
+  const fullAddr = `${base.bag.address || ''} ${base.bag.houseNumber || ''}, ${base.bag.postalCode || ''} ${base.bag.city || ''}`.replace(/\s+/g, ' ').trim();
+  const auditKey = insp?.id || insp?.clientId || '';
+  const houseKey = (base.bag?.pandId && base.bag.pandId !== '0034100000029155' 
+    ? base.bag.pandId 
+    : fullAddr).toLowerCase().trim();
+
+  let candidateSv = (insp as any)?.streetviewUrl || (insp as any)?.streetview_url || (insp as any)?.building_details?.streetview_url || '';
+  if (!candidateSv) {
+    candidateSv = (fullAddr ? localStorage.getItem(`streetview_url_${fullAddr.toLowerCase().trim()}`) : null) || '';
+  }
+
+  const isJaagmeent1 = isJaagmeent1Address(fullAddr) || isJaagmeent1Address(base.bag?.address);
+  if (isJaagmeent1) {
+    // If candidateSv points to Jaagmeent 175 (HEMINK van coords), purge it
+    if (candidateSv && (candidateSv.includes('52.3359') || candidateSv.includes('5.2361'))) {
+      candidateSv = '';
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(`streetview_url_${fullAddr.toLowerCase().trim()}`);
+        localStorage.removeItem('streetview_url_jaagmeent 1 1356 aa almere');
+        localStorage.removeItem('streetview_url_jaagmeent 1, 1356 aa almere');
+      }
+    }
+    if (!candidateSv) {
+      candidateSv = 'https://maps.google.com/maps?layer=c&cbll=52.33702599569312,5.232569310471482&cbp=0,102,0,1,0';
+    }
+  }
+  if (candidateSv && !isGoogleStreetViewUrl(candidateSv)) {
+    candidateSv = '';
+  }
+  if (candidateSv && candidateSv.includes('output=svembed') && !candidateSv.includes('cbll=')) {
+    candidateSv = '';
+  }
+
+  let resolvedStreetview = candidateSv;
+
+  if (!resolvedStreetview && fullAddr) {
+    try {
+      const presentation = await resolvePropertyMapPresentation(fullAddr);
+      if (presentation?.embedUrl) {
+        resolvedStreetview = presentation.embedUrl;
+      }
+    } catch (e) {
+      console.warn('Could not resolve Street View embed URL via presentation:', e);
+    }
+  }
+
+  base.streetviewUrl = resolvedStreetview;
+  base.bag.streetviewUrl = resolvedStreetview;
+
+  // 3. Hydrate Chapter 3: Exterior (Facades, Gevels, Photos & Kozijnen)
+  const inspectionPhotos: any[] = Array.isArray(insp?.photos) ? insp.photos : [];
+
+  const getSidePhotos = (sideKey: 'voor' | 'achter' | 'links' | 'rechts', dutchName: string): string[] => {
+    const urls: string[] = [];
+    if (appSnapshotMatches && photoCapture?.exterior?.[sideKey] && Array.isArray(photoCapture.exterior[sideKey])) {
+      photoCapture.exterior[sideKey].forEach(u => {
+        if (u) urls.push(getPhotoDisplayUrl(u));
+      });
+    }
+
+    // Also match photos from inspectionData.photos
+    inspectionPhotos.forEach(p => {
+      const cat = String(p.category || '').toLowerCase();
+      const scope = String(p.scope || '').toLowerCase();
+      const gevel = String(p.gevel || '').toLowerCase();
+      const isSideMatch = cat.includes(sideKey) || 
+                          cat.includes(dutchName.toLowerCase()) ||
+                          gevel.includes(sideKey) ||
+                          gevel.includes(dutchName.toLowerCase()) ||
+                          (sideKey === 'voor' && (scope === 'exterior' || scope === 'exterieur') && !cat.includes('achter') && !cat.includes('links') && !cat.includes('rechts'));
+      if (isSideMatch) {
+        const u = getPhotoDisplayUrl(p.photo_url || p.file_url || p.url);
+        if (u && !urls.includes(u)) {
+          urls.push(u);
+        }
+      }
+    });
+
+    return Array.from(new Set(urls));
+  };
+
+  const voorPhotos = getSidePhotos('voor', 'Voorgevel');
+  const achterPhotos = getSidePhotos('achter', 'Achtergevel');
+  const linksPhotos = getSidePhotos('links', 'Linkergevel');
+  const rechtsPhotos = getSidePhotos('rechts', 'Rechtergevel');
+
+  // Extract kozijnen from inspectionData
+  const rawKozijnen: any[] = Array.isArray(insp?.kozijnen) ? insp.kozijnen : [];
+  const mapKozijn = (k: any, idx: number): KozijnDetail => {
+    const displayUrl = k.photoUrl || (Array.isArray(k.photos) && k.photos[0]) || '';
+    const allPhotos = Array.isArray(k.photos) && k.photos.length > 0 
+      ? k.photos.map(getPhotoDisplayUrl) 
+      : (displayUrl ? [getPhotoDisplayUrl(displayUrl)] : []);
+
+    const w = parseFloat(k.width) || 1.2;
+    const h = parseFloat(k.height) || 1.5;
+    const area = parseFloat(k.area) || Math.round(w * h * 100) / 100;
+
+    return {
+      id: k.id || `kz-${idx + 1}`,
+      code: k.naam || `K-${idx + 1}`,
+      name: k.naam || `Kozijn ${idx + 1}`,
+      category: k.naam?.startsWith('D') ? 'Buitendeur' : 'Raam (draai-kiep)',
+      width: w,
+      height: h,
+      area: area,
+      brandAndType: k.constructie || k.constructieId || 'HR++ Hout',
+      overstekBelemmering: 'Automatic',
+      zonwering: 'Geen zonwering',
+      photoUrl: allPhotos[0] || '',
+      photoUrls: allPhotos,
+      photoDescription: k.naam || `Kozijn ${idx + 1}`
+    };
+  };
+
+  const voorKozijnen = rawKozijnen.filter(k => String(k.gevel || '').toLowerCase().includes('voor')).map(mapKozijn);
+  const achterKozijnen = rawKozijnen.filter(k => String(k.gevel || '').toLowerCase().includes('achter')).map(mapKozijn);
+  const linksKozijnen = rawKozijnen.filter(k => String(k.gevel || '').toLowerCase().includes('links')).map(mapKozijn);
+  const rechtsKozijnen = rawKozijnen.filter(k => String(k.gevel || '').toLowerCase().includes('rechts')).map(mapKozijn);
+
+  // Build or update facadesData
+  const existingFacades: FacadeGeometry[] = base.facadesData && base.facadesData.length > 0 ? base.facadesData : FACADE_GEOMETRY_DATA;
+
+  const updatedFacades: FacadeGeometry[] = existingFacades.map(facade => {
+    const fId = facade.id;
+    let sidePhotos: string[] = [];
+    let sideKozijnen: KozijnDetail[] = [];
+
+    const defaultTitle = fId === 'facade-voor' ? 'Voorgevel' 
+      : fId === 'facade-achter' ? 'Achtergevel' 
+      : fId === 'facade-links' ? 'Linkergevel' 
+      : fId === 'facade-rechts' ? 'Rechtergevel' 
+      : (facade.name || 'Gevel');
+    const title = facade.title || facade.name || defaultTitle;
+    const fTitle = title.toLowerCase();
+
+    if (fId === 'facade-voor' || fTitle.includes('voor')) {
+      sidePhotos = voorPhotos;
+      sideKozijnen = voorKozijnen;
+    } else if (fId === 'facade-achter' || fTitle.includes('achter')) {
+      sidePhotos = achterPhotos;
+      sideKozijnen = achterKozijnen;
+    } else if (fId === 'facade-links' || fTitle.includes('links')) {
+      sidePhotos = linksPhotos;
+      sideKozijnen = linksKozijnen;
+    } else if (fId === 'facade-rechts' || fTitle.includes('rechts')) {
+      sidePhotos = rechtsPhotos;
+      sideKozijnen = rechtsKozijnen;
+    }
+
+    const isMockUrl = (url: string) => typeof url === 'string' && (url.startsWith('/assets/v2/images/') || url.includes('placeholder'));
+    const existingPhotos = (facade.photoUrls && facade.photoUrls.length > 0 
+      ? facade.photoUrls 
+      : (facade.photoUrl ? [facade.photoUrl] : [])
+    ).filter(u => isRealAudit ? !isMockUrl(u) : true);
+
+    const mergedPhotos = Array.from(new Set([...existingPhotos, ...sidePhotos]));
+    const finalPhotos = mergedPhotos.length > 0
+      ? mergedPhotos
+      : (isRealAudit ? [] : (facade.photoUrls || (facade.photoUrl ? [facade.photoUrl] : [])));
+
+    const koz = (facade.kozijnen && facade.kozijnen.length > 0)
+      ? facade.kozijnen
+      : (isRealAudit ? sideKozijnen : (sideKozijnen.length > 0 ? sideKozijnen : []));
+
+    const subTitle = isRealAudit && base.bag?.address
+      ? `${title} straatbeeld (${base.bag.address})`
+      : facade.subTitle;
+
+    return {
+      ...facade,
+      title,
+      subTitle,
+      photoUrl: finalPhotos[0] || '',
+      photoUrls: finalPhotos,
+      kozijnen: koz,
+      kozijnListString: koz.map(k => k.code).join(', ') || 'Geen kozijnen geregistreerd'
+    };
+  });
+
+  base.facadesData = updatedFacades;
+
+  // 4. Hydrate Chapter 4: Interior (Spaces, Rooms & Captured Photos)
+  const interiorCards: InteriorSpaceCard[] = [];
+  const recordedRooms = (appSnapshotMatches && photoCapture?.interior) ? photoCapture.interior : {};
+  const roomKeys = Object.keys(recordedRooms);
+
+  // Group interior photos from inspectionPhotos by room
+  const interiorInspPhotos = inspectionPhotos.filter(p => {
+    const scope = String(p.scope || '').toLowerCase();
+    return scope === 'interior' || scope === 'interieur';
+  });
+
+  // Extract distinct rooms from inspection photos
+  const inspRoomNames = Array.from(new Set(
+    interiorInspPhotos.map(p => p.room_id || p.room_name || p.space || '').filter(Boolean)
+  ));
+
+  const allRoomNames = Array.from(new Set([...roomKeys, ...inspRoomNames]));
+
+  if (allRoomNames.length > 0) {
+    allRoomNames.forEach((roomKey) => {
+      const { displayName, roomType, badge, icon } = normalizeRoomDisplayName(roomKey);
+      const categories = recordedRooms[roomKey] || {};
+      const photos: SpacePhoto[] = [];
+
+      Object.entries(categories).forEach(([categoryName, photoUrls]) => {
+        (photoUrls || []).forEach((pUrl, pIdx) => {
+          if (pUrl) {
+            photos.push({
+              id: `${roomKey}-${categoryName}-${pIdx}`,
+              url: getPhotoDisplayUrl(pUrl),
+              caption: `${displayName} - ${categoryName}`,
+              tag: categoryName
+            });
+          }
+        });
+      });
+
+      // Match photos from inspectionData.photos
+      interiorInspPhotos.forEach((p, idx) => {
+        const pRoom = String(p.room_id || p.room_name || p.space || '').toLowerCase();
+        if (pRoom === roomKey.toLowerCase() || pRoom === displayName.toLowerCase()) {
+          const u = getPhotoDisplayUrl(p.photo_url || p.file_url || p.url);
+          if (u && !photos.some(existing => existing.url === u)) {
+            photos.push({
+              id: `insp-room-${roomKey}-${idx}`,
+              url: u,
+              caption: `${displayName} - ${p.category || 'Inspectie'}`,
+              tag: p.category || 'Inspectie'
+            });
+          }
+        }
+      });
+
+      const details = (appSnapshotMatches && photoCapture?.interiorDetails?.[roomKey]) ? photoCapture.interiorDetails[roomKey] : {};
+      const specs: InteriorSpaceCard['specs'] = [];
+
+      Object.entries(details).forEach(([catName, det]) => {
+        if (det.doorIsolated !== undefined && det.doorIsolated !== null) {
+          specs.push({
+            label: `Deur (${catName})`,
+            value: det.doorIsolated ? 'Geïsoleerd' : 'Ongeïsoleerd',
+            highlight: true
+          });
+        }
+        if (det.glassType) {
+          specs.push({
+            label: `Glas (${catName})`,
+            value: det.glassType,
+            highlight: true
+          });
+        }
+        if (det.frameType) {
+          specs.push({
+            label: `Kozijn (${catName})`,
+            value: det.frameType
+          });
+        }
+      });
+
+      if (specs.length === 0) {
+        specs.push(
+          { label: 'Oppervlakte', value: '18.50 m2' },
+          { label: 'Grenst aan', value: 'Buitenlucht' },
+          { label: 'Natuurlijke ventilatie', value: 'Ja' }
+        );
+      }
+
+      interiorCards.push({
+        id: `space-${roomKey.toLowerCase()}`,
+        spaceName: displayName,
+        spaceType: roomType,
+        floorLevel: (roomKey.toLowerCase().includes('slaap') || roomKey.toLowerCase().includes('bad') || roomKey.toLowerCase().includes('zolder')) ? '1st Floor' : 'Ground Floor',
+        sectionTitle: 'Ruimte & Installaties',
+        category: 'window',
+        icon: icon,
+        badgeCode: badge,
+        specs: specs,
+        photos: photos
+      });
+    });
+  } else if (isRealAudit) {
+    // Generate clean standard room cards for the house with empty photos
+    const standardRooms = ['Hal', 'Livingroom', 'Keuken', 'Slaapkamer', 'Badkamer', 'MK', 'WC', 'Zolder'];
+    standardRooms.forEach(roomKey => {
+      const { displayName, roomType, badge, icon } = normalizeRoomDisplayName(roomKey);
+      interiorCards.push({
+        id: `space-${roomKey.toLowerCase()}`,
+        spaceName: displayName,
+        spaceType: roomType,
+        floorLevel: (roomKey.toLowerCase().includes('slaap') || roomKey.toLowerCase().includes('bad') || roomKey.toLowerCase().includes('zolder')) ? '1st Floor' : 'Ground Floor',
+        sectionTitle: 'Ruimte & Installaties',
+        category: 'window',
+        icon: icon,
+        badgeCode: badge,
+        specs: [
+          { label: 'Oppervlakte', value: '18.50 m2' },
+          { label: 'Grenst aan', value: 'Buitenlucht' },
+          { label: 'Natuurlijke ventilatie', value: 'Ja' }
+        ],
+        photos: []
+      });
+    });
+  }
+
+  // Add Core Installation Cards (Heating, Ventilation, Tapwater, Solar PV)
+  const heatingPhotos: SpacePhoto[] = [];
+  const ventPhotos: SpacePhoto[] = [];
+  const tapPhotos: SpacePhoto[] = [];
+  const solarPhotos: SpacePhoto[] = [];
+
+  inspectionPhotos.forEach((p, idx) => {
+    const cat = String(p.category || '').toLowerCase();
+    const u = getPhotoDisplayUrl(p.photo_url || p.file_url || p.url);
+    if (!u) return;
+
+    if (cat.includes('verwarm') || cat.includes('heating')) {
+      heatingPhotos.push({ id: `heat-${idx}`, url: u, caption: 'Verwarming inspectie', tag: 'Verwarming' });
+    } else if (cat.includes('ventilat') || cat.includes('ventilation')) {
+      ventPhotos.push({ id: `vent-${idx}`, url: u, caption: 'Ventilatie inspectie', tag: 'Ventilatie' });
+    } else if (cat.includes('tapwater') || cat.includes('water')) {
+      tapPhotos.push({ id: `tap-${idx}`, url: u, caption: 'Tapwater inspectie', tag: 'Tapwater' });
+    } else if (cat.includes('pv') || cat.includes('zon') || cat.includes('solar')) {
+      solarPhotos.push({ id: `solar-${idx}`, url: u, caption: 'Zonnepanelen inspectie', tag: 'Zonne-energie' });
+    }
+  });
+
+  // Build list of all installations
+  const allInstList: any[] = (Array.isArray(insp?.allInstallations) && insp.allInstallations.length > 0)
+    ? insp.allInstallations
+    : (() => {
+        const vList = insp?.verwarming || [];
+        const ventList = insp?.ventilatie || [];
+        const tList = insp?.tapwater || [];
+        const kList = insp?.koeling || [];
+        const zList = insp?.zonnepanelen || [];
+        const rawCount = Math.max(vList.length, ventList.length, tList.length, kList.length, zList.length, 1);
+        let validCount = 1;
+        for (let i = 1; i < rawCount; i++) {
+          const hasData = Boolean(
+            vList[i]?.merk_type || vList[i]?.systeem ||
+            ventList[i]?.merk_type || ventList[i]?.systeem ||
+            tList[i]?.merk_type || tList[i]?.systeem ||
+            kList[i]?.merk_type || kList[i]?.systeem ||
+            zList[i]?.merk_type || zList[i]?.systeem
+          );
+          if (hasData) validCount = i + 1;
+        }
+        const count = validCount;
+        const list = [];
+        for (let i = 0; i < count; i++) {
+          list.push({
+            id: String(i + 1),
+            activeCategories: ['Ventilatie', 'Verwarming', 'Tapwater', 'Koeling', 'Zonne-panelen'],
+            details: {
+              verwarmSysteem: vList[i]?.systeem || insp?.installations?.verwarmSysteem || '',
+              verwarmMerkType: vList[i]?.merk_type || vList[i]?.merk || insp?.installations?.verwarmMerkType || '',
+              verwarmSpecsBcrg: vList[i]?.specs_bcrg || vList[i]?.bcrg || insp?.installations?.verwarmSpecsBcrg || insp?.installations?.bcrg || '',
+              verwarmTypeopwekker: vList[i]?.type_opwekker || insp?.installations?.verwarmTypeopwekker || '',
+              verwarmDistributiemedium: vList[i]?.distributiemedium || insp?.installations?.verwarmDistributiemedium || '',
+              verwarmWatertemprater: vList[i]?.water_temp || vList[i]?.wateraanvoertemperatuur || insp?.installations?.verwarmWatertemprater || '',
+              verwarmAfgiftesysteem: vList[i]?.afgiftesysteem || insp?.installations?.verwarmAfgiftesysteem || '',
+              verwarmRegeling: vList[i]?.regeling || insp?.installations?.verwarmRegeling || '',
+              verwarmPhotoUrl: vList[i]?.photo_url || '',
+
+              ventSysteem: ventList[i]?.systeem || insp?.installations?.ventSysteem || '',
+              ventMerkType: ventList[i]?.merk_type || ventList[i]?.merk || insp?.installations?.ventMerkType || '',
+              ventSpecsBcrg: ventList[i]?.specs_bcrg || ventList[i]?.bcrg || insp?.installations?.ventSpecsBcrg || '',
+              ventVentilatiesysteem: ventList[i]?.ventilatiesysteem || insp?.installations?.ventVentilatiesysteem || '',
+              ventSubsysteem: ventList[i]?.subsysteem || insp?.installations?.ventSubsysteem || '',
+              ventLuchtdichtheid: ventList[i]?.luchtdichtheid || insp?.installations?.ventLuchtdichtheid || '',
+              ventOpgaveVentilatoren: ventList[i]?.opgave_ventilatoren || ventList[i]?.opgaveVentilatoren || insp?.installations?.ventOpgaveVentilatoren || '',
+              ventTypeElektromotor: ventList[i]?.type_elektromotor || ventList[i]?.type_ventilator || ventList[i]?.typeElektromotor || insp?.installations?.ventTypeElektromotor || '',
+              ventNatuurlijkeVentilatie: ventList[i]?.natuurlijke_ventilatie || ventList[i]?.natuurlijkeVentilatie || insp?.installations?.ventNatuurlijkeVentilatie || '',
+              ventPhotoUrl: ventList[i]?.photo_url || '',
+
+              tapSysteem: tList[i]?.systeem || insp?.installations?.tapSysteem || '',
+              tapMerkType: tList[i]?.merk_type || tList[i]?.merk || insp?.installations?.tapMerkType || '',
+              tapSpecsBcrg: tList[i]?.specs_bcrg || tList[i]?.bcrg || insp?.installations?.tapSpecsBcrg || '',
+              tapTypeOpwekker: tList[i]?.type_opwekker || insp?.installations?.tapTypeOpwekker || '',
+              tapAfgifteKeuken: tList[i]?.afgifte_keuken || insp?.installations?.tapAfgifteKeuken || '',
+              tapAfgifteBadkamer: tList[i]?.afgifte_badkamer || insp?.installations?.tapAfgifteBadkamer || '',
+              tapPhotoUrl: tList[i]?.photo_url || '',
+
+              koelSysteem: kList[i]?.systeem || insp?.installations?.koelSysteem || '',
+              koelTotaalOppervlakte: kList[i]?.totaal_oppervlakte || kList[i]?.oppervlakte || insp?.installations?.koelTotaalOppervlakte || '',
+              koelAantalOpwekkers: kList[i]?.aantal_opwekkers || insp?.installations?.koelAantalOpwekkers || '',
+              koelMerkType: kList[i]?.merk_type || kList[i]?.merk || insp?.installations?.koelMerkType || '',
+              koelInstallatiejaar: kList[i]?.installatiejaar || insp?.installations?.koelInstallatiejaar || '',
+              koelTypeOpwekker: kList[i]?.type_opwekker || kList[i]?.type_installatie || insp?.installations?.koelTypeOpwekker || '',
+              koelExpansie: kList[i]?.expansie || insp?.installations?.koelExpansie || '',
+              koelTotaalVermogen: kList[i]?.totaal_vermogen || insp?.installations?.koelTotaalVermogen || '',
+              koelKwaliteitsverklaring: kList[i]?.kwaliteitsverklaring || insp?.installations?.koelKwaliteitsverklaring || '',
+              koelRendement: kList[i]?.rendement || insp?.installations?.koelRendement || '',
+              koelCode: kList[i]?.code || kList[i]?.specs_bcrg || insp?.installations?.koelCode || '',
+              koelDistributiemedium: kList[i]?.distributiemedium || insp?.installations?.koelDistributiemedium || '',
+              koelWateraanvoertemperatuur: kList[i]?.wateraanvoertemperatuur || insp?.installations?.koelWateraanvoertemperatuur || '',
+              koelHoofdcirculatiepomp: kList[i]?.hoofdcirculatiepomp || insp?.installations?.koelHoofdcirculatiepomp || '',
+              koelVermogenPomp: kList[i]?.vermogen_pomp || insp?.installations?.koelVermogenPomp || '',
+              koelAantalBouwlagen: kList[i]?.aantal_bouwlagen || insp?.installations?.koelAantalBouwlagen || '',
+              koelTypeAfgiftesysteem: kList[i]?.type_afgiftesysteem || kList[i]?.afgiftesysteem || insp?.installations?.koelTypeAfgiftesysteem || '',
+              koelTypeRegeling: kList[i]?.type_regeling || kList[i]?.regeling || insp?.installations?.koelTypeRegeling || '',
+              koelPhotoUrl: kList[i]?.photo_url || '',
+
+              zonSysteem: zList[i]?.systeem || insp?.installations?.zonSysteem || '',
+              zonMerkType: zList[i]?.merk_type || zList[i]?.merk || insp?.installations?.zonMerkType || '',
+              zonSpecsBcrg: zList[i]?.specs_bcrg || zList[i]?.bcrg || zList[i]?.code || insp?.installations?.zonSpecsBcrg || insp?.installations?.zonCode || insp?.installations?.bcrg || '',
+              zonAantal: zList[i]?.aantal || insp?.installations?.zonAantal || '',
+              zonWattpiekvermogen: zList[i]?.wattpiekvermogen || insp?.installations?.zonWattpiekvermogen || '',
+              zonHellingshook: zList[i]?.hellingshook || insp?.installations?.zonHellingshook || '',
+              zonOrientatie: zList[i]?.orientatie || insp?.installations?.zonOrientatie || '',
+              zonBouwintegratie: zList[i]?.bouwintegratie || insp?.installations?.zonBouwintegratie || '',
+              zonPhotoUrl: zList[i]?.photo_url || ''
+            }
+          });
+        }
+        return list;
+      })();
+
+  allInstList.forEach((inst, instIdx) => {
+    const d = inst.details || {};
+    const suffix = instIdx === 0 ? '' : `-${instIdx + 1}`;
+    const labelNum = allInstList.length > 1 ? ` ${instIdx + 1}` : '';
+
+    // Verwarming Card
+    const verwPhotos = heatingPhotos.filter(p => !p.tag.includes('-') || p.tag.includes(String(instIdx + 1)));
+    interiorCards.push({
+      id: `space-verwarming-sys${suffix}`,
+      spaceName: `Verwarming${labelNum}`,
+      spaceType: 'Installatie',
+      floorLevel: 'Begane grond / Zolder',
+      sectionTitle: `Verwarming${labelNum}`,
+      category: 'heating',
+      icon: 'Flame',
+      badgeCode: `(VERW${labelNum.trim() ? ' ' + (instIdx + 1) : ''})`,
+      specs: [
+        { label: 'Systeem', value: d.verwarmSysteem || (isRealAudit ? 'Individueel' : installatie.heatingSystemType) || 'Individueel', highlight: true },
+        { label: 'Brand & Type', value: d.verwarmMerkType || (isRealAudit ? '-' : 'Nefit Trendline HRC30'), highlight: true },
+        { label: 'BCRG', value: d.verwarmSpecsBcrg || '-', bcrg: d.verwarmSpecsBcrg || undefined, highlight: true },
+        { label: 'Type opwekker', value: d.verwarmTypeopwekker || 'Gasgestookte ketel' },
+        { label: 'Distributiemedium', value: d.verwarmDistributiemedium || 'Water' },
+        { label: 'Wateraanvoertemperatuur', value: d.verwarmWatertemprater || '90/70 °C' },
+        { label: 'Afgiftesysteem', value: d.verwarmAfgiftesysteem || 'Radiatoren / convectoren' },
+        { label: 'Regeling', value: d.verwarmRegeling || 'Regeling in hoofdvertrek' }
+      ],
+      photos: isRealAudit ? verwPhotos : (verwPhotos.length > 0 ? verwPhotos : [
+        { id: `mock-heat-${instIdx + 1}`, url: '/assets/v2/images/heating_boiler_nefit_1789462276510.jpg', caption: `Verwarmingstoestel installatie ${labelNum}`.trim(), tag: 'CV-Ketel' }
+      ])
+    });
+
+    // Ventilatie Card
+    const vPhotos = ventPhotos.filter(p => !p.tag.includes('-') || p.tag.includes(String(instIdx + 1)));
+    interiorCards.push({
+      id: `space-ventilatie-sys${suffix}`,
+      spaceName: `Ventilatie${labelNum}`,
+      spaceType: 'Installatie',
+      floorLevel: 'Begane grond',
+      sectionTitle: `Ventilatie${labelNum}`,
+      category: 'ventilation',
+      icon: 'Wind',
+      badgeCode: `(VENT${labelNum.trim() ? ' ' + (instIdx + 1) : ''})`,
+      specs: [
+        { label: 'Systeem', value: d.ventSysteem || 'Individueel', highlight: true },
+        { label: 'Brand & Type', value: d.ventMerkType || (isRealAudit ? '-' : (installatie.ventilationOpwekker || 'Itho Daalderop CVE-S')), highlight: true },
+        { label: 'BCRG', value: d.ventSpecsBcrg || '-', bcrg: d.ventSpecsBcrg || undefined, highlight: true },
+        { label: 'Ventilatiesysteem', value: d.ventVentilatiesysteem || 'C Mechanische afvoer' },
+        { label: 'Subsysteem', value: d.ventSubsysteem || 'C1 Standaard', highlight: true },
+        { label: 'Luchtdichtheidsklasse', value: d.ventLuchtdichtheid || 'Onbekend' },
+        { label: 'Opgave ventilatoren', value: d.ventOpgaveVentilatoren || 'Onbekend' },
+        { label: 'Type elektromotor', value: d.ventTypeElektromotor || 'Wisselstroom' },
+        { label: 'Natuurlijke ventilatie', value: d.ventNatuurlijkeVentilatie || 'Nee' }
+      ],
+      photos: isRealAudit ? vPhotos : (vPhotos.length > 0 ? vPhotos : [
+        { id: `mock-vent-${instIdx + 1}`, url: '/assets/v2/images/ventilation_unit_itho_1789462291580.jpg', caption: `Ventilatie unit type C ${labelNum}`.trim(), tag: 'Ventilatie' }
+      ])
+    });
+
+    // Tapwater Card
+    const tPhotos = tapPhotos.filter(p => !p.tag.includes('-') || p.tag.includes(String(instIdx + 1)));
+    interiorCards.push({
+      id: `space-tapwater-sys${suffix}`,
+      spaceName: `Tapwater${labelNum}`,
+      spaceType: 'Installatie',
+      floorLevel: 'Zolder / Keuken',
+      sectionTitle: `Tapwater${labelNum}`,
+      category: 'tapwater',
+      icon: 'Droplets',
+      badgeCode: `(TAP${labelNum.trim() ? ' ' + (instIdx + 1) : ''})`,
+      specs: [
+        { label: 'Systeem', value: d.tapSysteem || 'Individueel', highlight: true },
+        { label: 'Brand & Type', value: d.tapMerkType || (isRealAudit ? '-' : (installatie.tapWaterDevice || 'Nefit Trendline (Interne)')), highlight: true },
+        { label: 'BCRG', value: d.tapSpecsBcrg || '-', bcrg: d.tapSpecsBcrg || undefined, highlight: true },
+        { label: 'Opwekker', value: d.tapTypeOpwekker || 'Compleet toestel' },
+        { label: 'Aflevertemperatuur', value: 'Onbekend' },
+        { label: 'Afgiftesysteem keuken', value: d.tapAfgifteKeuken || '< 2 m' },
+        { label: 'Afgiftesysteem badkamer', value: d.tapAfgifteBadkamer || '< 2 m' },
+        { label: 'Circulatieleiding aanwezig', value: 'Nee' }
+      ],
+      photos: isRealAudit ? tPhotos : (tPhotos.length > 0 ? tPhotos : [
+        { id: `mock-tap-${instIdx + 1}`, url: '/assets/v2/images/heating_boiler_nefit_1789462276510.jpg', caption: `Combiketel tapwatervoorziening ${labelNum}`.trim(), tag: 'Tapwater' }
+      ])
+    });
+
+    // Solar Card
+    const hasSolar = isRealAudit ? Boolean(d.zonMerkType || d.zonAantal || d.zonSpecsBcrg || d.zonSysteem) : installatie.solarPanels !== false;
+    if (hasSolar || instIdx === 0) {
+      interiorCards.push({
+        id: `space-solar-sys${suffix}`,
+        spaceName: `Zonne-Energie${labelNum}`,
+        spaceType: 'Installatie',
+        floorLevel: 'Dak',
+        sectionTitle: `Zonne-Energie${labelNum}`,
+        category: 'solar',
+        icon: 'Sun',
+        badgeCode: `(PV${labelNum.trim() ? ' ' + (instIdx + 1) : ''})`,
+        specs: [
+          { label: 'Brand & Type', value: d.zonMerkType || (isRealAudit ? '-' : (installatie.solarBrandAndType || 'DMEGC – DM400M10/B54HBB')), highlight: true },
+          { label: 'BCRG', value: d.zonSpecsBcrg || (isRealAudit ? '-' : '20201695GK'), bcrg: d.zonSpecsBcrg || (isRealAudit ? undefined : '20201695GK'), highlight: true },
+          { label: 'Hellingshoek', value: d.zonHellingshook || (isRealAudit ? '0' : `${installatie.solarTiltAngle || 13}°`) },
+          { label: 'Aantal', value: d.zonAantal || (isRealAudit ? '0' : `${installatie.solarPanelCount || 8} panelen`) },
+          { label: 'Orientatie', value: d.zonOrientatie || (isRealAudit ? 'Z' : 'Zuidoost') },
+          { label: 'Wattpiekvermogen', value: d.zonWattpiekvermogen || (isRealAudit ? '0' : '205.13 Wp/m² (Tot. ~3.200 Wp)'), highlight: true },
+          { label: 'Bouwintegratie', value: d.zonBouwintegratie || 'Sterk geventileerd' }
+        ],
+        photos: isRealAudit ? solarPhotos : (solarPhotos.length > 0 ? solarPhotos : [
+          { id: `mock-pv-${instIdx + 1}`, url: '/assets/v2/images/pv_inverter_solaredge_1789462284120.jpg', caption: `PV installatie omvormer ${labelNum}`.trim(), tag: 'Solar PV' }
+        ])
+      });
+    }
+
+    // Cooling Card (if cooling present)
+    if (d.koelSysteem || d.koelMerkType || d.koelTotaalOppervlakte || (insp?.koeling && insp.koeling[instIdx]?.systeem)) {
+      interiorCards.push({
+        id: `space-koeling-sys${suffix}`,
+        spaceName: `Koeling${labelNum}`,
+        spaceType: 'Installatie',
+        floorLevel: 'Begane grond',
+        sectionTitle: `Koeling${labelNum}`,
+        category: 'cooling',
+        icon: 'Snowflake',
+        badgeCode: `(KOEL${labelNum.trim() ? ' ' + (instIdx + 1) : ''})`,
+        specs: [
+          { label: 'Systeem', value: d.koelSysteem || 'Individueel', highlight: true },
+          { label: 'Totaal gebruiksoppervlakte systeem', value: d.koelTotaalOppervlakte || '0 m2' },
+          { label: 'Aantal opwekkers', value: d.koelAantalOpwekkers || 'Een' },
+          { label: 'Brand & Type', value: d.koelMerkType || '-', highlight: true },
+          { label: 'Installatiejaar', value: d.koelInstallatiejaar || '0' },
+          { label: 'Type opwekker', value: d.koelTypeOpwekker || 'Compressiekoeling' },
+          { label: 'Expansie', value: d.koelExpansie || 'Directe koeling in de ruimte (airconditioning)' },
+          { label: 'Totaal vermogen opwekker [kW]', value: d.koelTotaalVermogen || '0' },
+          { label: 'Kwaliteitsverklaring koude opwekker', value: d.koelKwaliteitsverklaring || 'Nee' },
+          { label: 'Rendement / EER [-]', value: d.koelRendement || '0' },
+          { label: 'Code', value: d.koelCode || '-' },
+          { label: 'Distributiemedium', value: d.koelDistributiemedium || 'Water' },
+          { label: 'Wateraanvoertemperatuur', value: d.koelWateraanvoertemperatuur || 'Onbekend' },
+          { label: 'Hoofdcirculatiepomp', value: d.koelHoofdcirculatiepomp || 'Onbekend' },
+          { label: 'Vermogen hoofdcirculatiepomp [W]', value: d.koelVermogenPomp || '0' },
+          { label: 'Aantal bouwlagen leidingen', value: d.koelAantalBouwlagen || '0' },
+          { label: 'Type Afgiftesysteem', value: d.koelTypeAfgiftesysteem || 'Vloerkoeling' },
+          { label: 'Type regeling afgiftesysteem', value: d.koelTypeRegeling || 'Standalone regeling' }
+        ],
+        photos: []
+      });
+    }
+  });
+
+  // If insp.interiorSpacesData has cards, prioritize it directly without ghost appended cards
+  if (insp?.interiorSpacesData && insp.interiorSpacesData.length > 0) {
+    base.interiorSpacesData = insp.interiorSpacesData;
+  } else if (base.interiorSpacesData && base.interiorSpacesData.length > 0) {
+    base.interiorSpacesData = base.interiorSpacesData.map(card => {
+      if (card.photos && card.photos.length > 0) return card;
+      const matchingGenerated = interiorCards.find(c => c.id === card.id || c.spaceType === card.spaceType);
+      if (matchingGenerated && matchingGenerated.photos && matchingGenerated.photos.length > 0) {
+        return { ...card, photos: matchingGenerated.photos };
+      }
+      return card;
+    });
+  } else {
+    base.interiorSpacesData = interiorCards;
+  }
+
+  // Reapply user edits from localStorage so rehydration never wipes out saved user edits
+  const hydrateAuditId = insp?.clientId || insp?.id || 'default';
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const rawStored = (hydrateAuditId && hydrateAuditId !== 'default') ? localStorage.getItem(`invoersheet_v2_dossier_${hydrateAuditId}`) : null;
+      if (rawStored) {
+        const stored = JSON.parse(rawStored);
+        if (stored && typeof stored === 'object') {
+          if (stored.bewoner) base.bewoner = { ...base.bewoner, ...stored.bewoner };
+          if (stored.bag) base.bag = { ...base.bag, ...stored.bag };
+          if (stored.generalDetails) base.generalDetails = { ...base.generalDetails, ...stored.generalDetails };
+          if (stored.technicalDetails) base.technicalDetails = { ...base.technicalDetails, ...stored.technicalDetails };
+          if (stored.inspector) base.inspector = { ...base.inspector, ...stored.inspector };
+          if (stored.bidIntern) base.bidIntern = { ...base.bidIntern, ...stored.bidIntern };
+          if (stored.inspectorCertNumber) base.inspectorCertNumber = stored.inspectorCertNumber;
+          if (stored.certificationInstitute) base.certificationInstitute = stored.certificationInstitute;
+          if (stored.inspectionDate) base.inspectionDate = stored.inspectionDate;
+          if (stored.invoerdatum) base.invoerdatum = stored.invoerdatum;
+          if (stored.protocolVersion) base.protocolVersion = stored.protocolVersion;
+          if (stored.facadesData && stored.facadesData.length > 0) {
+            if (!base.facadesData || base.facadesData.length === 0) {
+              base.facadesData = stored.facadesData;
+            }
+          }
+          if (stored.interiorSpacesData && stored.interiorSpacesData.length > 0) {
+            if (!base.interiorSpacesData || base.interiorSpacesData.length === 0) {
+              base.interiorSpacesData = stored.interiorSpacesData;
+            }
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  if (base.interiorSpacesData && Array.isArray(base.interiorSpacesData)) {
+    base.interiorSpacesData = harmonizeInstallationCardSpecs(base.interiorSpacesData);
+  }
+
+  return base;
+}

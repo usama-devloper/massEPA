@@ -4,7 +4,7 @@ import { Step, UserRole, type FormData } from './types';
 import { loadAppSnapshot, saveAppSnapshot, createDefaultSnapshot, type AppSnapshotV1 } from './storage/appSnapshot';
 import { resetFilledUserData } from './storage/resetUserData';
 import { loadBuildingAnswersDoc, mergeBuildingAnswersDoc, normalizeAddressKey } from './storage/buildingAnswers';
-import { mergeAlgemeenInStorage } from './storage/algemeenData';
+import { mergeAlgemeenInStorage, mapBuildingDetailsToAlgemeen } from './storage/algemeenData';
 import { idbPut } from './storage/idbKv';
 import { getDevTestUserByEmail } from './data/devTestUsers';
 import { LoginPage } from './pages/LoginPage';
@@ -29,6 +29,8 @@ import BackOfficePortal from './pages/backoffice/BackOfficePortal';
 import { apiRequest, getAuthToken, setAuthToken } from './services/api';
 import { syncLocalDataToServer } from './utils/photoApiSync';
 import { parseProfileAddress } from './utils/profileAddress';
+import { hydrateBewonerAudit } from './storage/bewonerHydrator';
+import { InvoersheetV2View } from './pages/invoersheetV2/InvoersheetV2View';
 
 
 function App() {
@@ -175,119 +177,23 @@ function App() {
               woonplaats: profile.woonplaats || '',
             };
 
-            // If the user has CLIENT role, load their building details from their active audit
+            // If the user has CLIENT role, load their complete audit answers and photos
             if (mappedRole === UserRole.CLIENT) {
               try {
-                const audits = await apiRequest('/api/audits', { method: 'GET' });
-                if (Array.isArray(audits) && audits.length > 0) {
-                  const activeAudit = audits[0];
-                  const fullAudit = await apiRequest(`/api/audits/${activeAudit.id}`, { method: 'GET' });
-                  const bd = fullAudit.building_details || {};
-                  
-                  snap.building.renovationStatus = bd.renovation_status || 'Nee';
-                  snap.building.renovationYear = bd.renovation_year || '';
+                const hydrated = await hydrateBewonerAudit();
+                if (hydrated) {
+                  const bd = hydrated.buildingDetails;
+                  snap.building.renovationStatus = bd.renovationStatus || 'Nee';
+                  snap.building.renovationYear = bd.renovationYear || '';
                   snap.building.bouwjaar = bd.bouwjaar || '';
-                  if (bd.adres) {
-                    profileData.address = bd.adres;
-                  }
-                  
-                  if (profileData.address && (!profileData.houseNumber || profileData.houseNumber === '-')) {
-                    const parsedAddr = parseProfileAddress(profileData.address);
-                    if (parsedAddr.houseNumber) {
-                      profileData.straatnaam = parsedAddr.straatnaam;
-                      profileData.houseNumber = parsedAddr.houseNumber;
-                      profileData.toev = parsedAddr.toev;
-                      profileData.postcode = parsedAddr.postcode;
-                      profileData.woonplaats = parsedAddr.woonplaats;
-                    }
-                  }
-                  if (bd.gbo_ts) {
-                    try {
-                      const parsed = JSON.parse(bd.gbo_ts);
-                      if (Array.isArray(parsed) && parsed.length > 0) {
-                        snap.building.gboT = parsed[0];
-                        snap.building.floorArea = parsed[0];
-                      }
-                    } catch {}
-                  }
-                  snap.building.leidingdoorvoeren = bd.leitungdoorvoeren || '';
-                  snap.building.avr = bd.aantal_avr ? String(bd.aantal_avr) : '';
+                  snap.building.floorArea = bd.floorArea || '';
+                  snap.building.gboT = bd.floorArea || '';
                   snap.building.wijk = bd.wijk || '';
-                  snap.building.buurt = bd.wijk || '';
-                  snap.building.gemeente = bd.gemeent || '';
+                  snap.building.buurt = bd.buurt || '';
+                  snap.building.gemeente = bd.gemeente || '';
                   snap.building.gebouwhoogte = bd.gebouwhoogte || '';
-                  snap.building.hasFloorPlans = bd.has_floor_plans === 'Ja';
-                  snap.building.vloerenType = bd.vloeren_type || 'Licht';
-                  snap.building.wandenType = bd.wanden_type || 'Licht';
+                  snap.building.hasFloorPlans = bd.hasFloorPlans ?? true;
                   isHydratedRef.current = true;
-
-                  // Sync localStorage for AlgemeenPage.tsx
-                  localStorage.setItem('algemeenData', JSON.stringify({
-                    buildingType: bd.gebouwtype || 'Eengezinswoning',
-                    position: bd.ligging || 'Vrijstaand',
-                    location: bd.daktype || 'Hellend Dak',
-                    numberOfFloors: bd.number_of_floors || null,
-                    city: bd.plaats || '',
-                    hasKelder: bd.basement === 'Ja',
-                    hasKruipruimte: bd.crawling_space === 'Ja',
-                    whichFloor: bd.start_floor !== null ? (bd.start_floor === 0 ? 'Begane grond' : `${bd.start_floor}e verdieping`) : null,
-                    hasFloorPlans: bd.has_floor_plans === 'Ja',
-                    renovationStatus: bd.renovation_status || 'Nee',
-                    renovationYear: bd.renovation_year || '',
-                    bouwjaar: bd.bouwjaar || '',
-                    floorArea: bd.gbo_ts ? JSON.parse(bd.gbo_ts)[0] || '' : '',
-                    buurt: bd.wijk || '',
-                    wijk: bd.wijk || '',
-                    gemeente: bd.gemeent || '',
-                    gebouwhoogte: bd.gebouwhoogte || '',
-                  }));
-
-                  // Hydrate house design room selections
-                  if (Array.isArray(fullAudit.rooms)) {
-                    const selRooms: Record<string, string[]> = {};
-                    const custRooms: Record<string, string[]> = {};
-                    const selCustRooms: Record<string, string[]> = {};
-                    
-                    for (const room of fullAudit.rooms) {
-                      const fk = String(room.floor_key || 'BG').trim();
-                      const rn = String(room.room_name || '').trim();
-                      const isCustom = room.is_custom === 1 || room.is_custom === true || room.is_custom === '1';
-                      if (!fk || !rn) continue;
-
-                      if (isCustom) {
-                        if (!custRooms[fk]) custRooms[fk] = [];
-                        if (!selCustRooms[fk]) selCustRooms[fk] = [];
-                        if (!custRooms[fk].includes(rn)) custRooms[fk].push(rn);
-                        if (!selCustRooms[fk].includes(rn)) selCustRooms[fk].push(rn);
-                      } else {
-                        if (!selRooms[fk]) selRooms[fk] = [];
-                        if (!selRooms[fk].includes(rn)) selRooms[fk].push(rn);
-                      }
-                    }
-
-                    const bdOwner = fullAudit.building_details_owner || {};
-                    let startFloorKeyStr = 'BG';
-                    if (bdOwner.start_floor === -1) startFloorKeyStr = 'kelder';
-                    else if (bdOwner.start_floor > 0) startFloorKeyStr = `${bdOwner.start_floor}e`;
-
-                    localStorage.setItem('houseDesignPageMeta', JSON.stringify({
-                      selectedRooms: selRooms,
-                      customRooms: custRooms,
-                      selectedCustomRooms: selCustRooms,
-                      suppressedStandardRooms: {},
-                      startFloorKey: startFloorKeyStr
-                    }));
-
-                    if (bd.floor_plan_filename) {
-                      const fileUrl = `http://3.11.48.89:8000/api/audits/${activeAudit.id}/building-details/owner/file`;
-                      await idbPut('massEPA_upload_files_v1', [{
-                        url: fileUrl,
-                        type: 'image/png',
-                        name: bd.floor_plan_filename,
-                        size: bd.floor_plan_size || '1.0 MB'
-                      }]);
-                    }
-                  }
                 }
               } catch (auditErr) {
                 console.error('Failed to load active audit for client:', auditErr);
@@ -415,7 +321,8 @@ function App() {
         void syncLocalDataToServer();
         const audits = await apiRequest('/api/audits', { method: 'GET' });
         if (Array.isArray(audits) && audits.length > 0) {
-          const activeAudit = audits[0];
+          const preferredAuditId = localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
+          const activeAudit = (preferredAuditId ? audits.find((a: any) => a.id === preferredAuditId) : null) || audits[0];
           
           // Get current algemeenData from localStorage
           let localAlgemeen: any = {};
@@ -436,7 +343,7 @@ function App() {
 
           let houseDesignMeta: any = null;
           try {
-            const rawMeta = localStorage.getItem('houseDesignPageMeta');
+            const rawMeta = localStorage.getItem('uploadPageData') || localStorage.getItem('houseDesignPageMeta');
             if (rawMeta) houseDesignMeta = JSON.parse(rawMeta);
           } catch {}
 
@@ -462,9 +369,10 @@ function App() {
             }
           };
 
-          if (houseDesignMeta) {
+          // Only send house_design if there are actual selected rooms to prevent accidental database room wipe
+          if (houseDesignMeta?.selectedRooms && Object.keys(houseDesignMeta.selectedRooms).length > 0) {
             payload.house_design = {
-              selectedRooms: houseDesignMeta.selectedRooms || {},
+              selectedRooms: houseDesignMeta.selectedRooms,
               customRooms: houseDesignMeta.customRooms || {},
               selectedCustomRooms: houseDesignMeta.selectedCustomRooms || {},
               suppressedStandardRooms: houseDesignMeta.suppressedStandardRooms || {}
@@ -508,8 +416,8 @@ function App() {
     // Check if the address has changed since the last load
     const lastAddr = localStorage.getItem('last_loaded_address') || '';
     if (lastAddr && lastAddr.toLowerCase().trim() !== raw.toLowerCase().trim()) {
-      console.log('Address changed from', lastAddr, 'to', raw, '- resetting local data');
-      void resetFilledUserData(lastAddr);
+      console.log('Address changed from', lastAddr, 'to', raw, '- rehydrating for new address');
+      void hydrateBewonerAudit();
     }
     localStorage.setItem('last_loaded_address', raw);
 
@@ -539,19 +447,35 @@ function App() {
             );
             if (activeAudit) {
               const fullAudit = await apiRequest(`/api/audits/${activeAudit.id}`, { method: 'GET' });
-              if (fullAudit.building_details) {
-                bd = fullAudit.building_details;
-              }
+              const mappedFromApi = mapBuildingDetailsToAlgemeen(
+                fullAudit.building_details_owner,
+                fullAudit.building_details_master,
+                fullAudit.building_details,
+              );
+              bd = {
+                ...(fullAudit.building_details_master || {}),
+                ...(fullAudit.building_details || {}),
+                ...(fullAudit.building_details_owner || {}),
+                ...mappedFromApi,
+              };
             }
           }
         } catch (apiErr) {
           console.warn('Failed to fetch latest building details from API on hydration, using local cache:', apiErr);
         }
 
-        setRenovationStatus(bd.renovation_status || bd.renovationStatus || 'Nee');
-        setRenovationYear(bd.renovation_year || bd.renovationYear || '');
-        setBouwjaar(bd.bouwjaar || bd.bouwjaar || '');
-        setStreetviewUrl(bd.streetview_url || bd.streetviewUrl || '');
+        setRenovationStatus(bd.renovationStatus || bd.renovation_status || 'Nee');
+        setRenovationYear(bd.renovationYear || bd.renovation_year || '');
+        setBouwjaar(bd.bouwjaar || '');
+        setStreetviewUrl(bd.streetviewUrl || bd.streetview_url || '');
+        setFormData(prev => ({
+          ...prev,
+          latitude: bd.latitude || null,
+          longitude: bd.longitude || null,
+          sv_heading: bd.sv_heading || null,
+          sv_pitch: bd.sv_pitch || null,
+          sv_zoom: bd.sv_zoom || null,
+        }));
         
         const apiGbo = bd.gbo_ts ? (() => {
           try {
@@ -561,19 +485,19 @@ function App() {
             return bd.gbo_ts;
           }
         })() : '';
-        const resolvedGbo = apiGbo || bd.floorArea || bd.gboT || '';
+        const resolvedGbo = bd.floorArea || apiGbo || bd.gboT || '';
         setFloorArea(resolvedGbo);
         setGboT(resolvedGbo);
         
-        setVloerenType(bd.vloeren_type || bd.vloerenType || 'Licht');
-        setWandenType(bd.wanden_type || bd.wandenType || 'Licht');
-        setLeidingdoorvoeren(bd.leitungdoorvoeren || bd.leidingdoorvoeren || '');
-        setAvr(bd.aantal_avr ? String(bd.aantal_avr) : (bd.avr || ''));
-        setBuurt(bd.wijk || bd.buurt || '');
-        setWijk(bd.wijk || bd.wijk || '');
-        setGemeente(bd.gemeent || bd.gemeente || '');
-        setGebouwhoogte(bd.gebouwhoogte || bd.gebouwhoogte || '');
-        setHasFloorPlans(bd.has_floor_plans === 'Ja' || bd.hasFloorPlans || false);
+        setVloerenType(bd.vloerenType || bd.vloeren_type || 'Licht');
+        setWandenType(bd.wandenType || bd.wanden_type || 'Licht');
+        setLeidingdoorvoeren(bd.leidingdoorvoeren || bd.leitungdoorvoeren || '');
+        setAvr(bd.avr || (bd.aantal_avr ? String(bd.aantal_avr) : ''));
+        setBuurt(bd.buurt || bd.wijk || '');
+        setWijk(bd.wijk || '');
+        setGemeente(bd.gemeente || bd.gemeent || '');
+        setGebouwhoogte(bd.gebouwhoogte || '');
+        setHasFloorPlans(bd.hasFloorPlans !== undefined && bd.hasFloorPlans !== null ? bd.hasFloorPlans : (bd.has_floor_plans === 'Ja'));
         isHydratedRef.current = true;
     }, 500);
     return () => {
@@ -643,6 +567,9 @@ function App() {
     else if (backendRole === 'BACK_OFFICE' || backendRole === 'ADMIN') mappedRole = UserRole.BACK_OFFICE;
     else if (backendRole === 'INSPECTOR') mappedRole = UserRole.INSPECTOR;
 
+    // Ensure clean state before hydrating the new login
+    await resetFilledUserData();
+
     const displayName = profile.full_name || profile.email || 'User';
     localStorage.setItem('auth_role', mappedRole);
     localStorage.setItem('user_name', displayName);
@@ -655,11 +582,14 @@ function App() {
 
     setSelectedRole(mappedRole);
     setLoggedInUser(displayName);
+    const profileAddr = profile.address || formData.address;
+    localStorage.setItem('last_loaded_address', profileAddr);
+
     setFormData({
       fullName: profile.full_name || '',
       phoneNumber: profile.phone_number || '',
       email: profile.email || '',
-      address: profile.address || formData.address,
+      address: profileAddr,
       straatnaam: profile.straatnaam || '',
       houseNumber: profile.house_number || '',
       toev: profile.toev || '',
@@ -668,6 +598,29 @@ function App() {
       profilePhoto: profile.profile_picture || undefined,
       profileChangeRequest: profile.profile_change_request || '',
     });
+
+    // Hydrate all resident answers and photos from PostgreSQL database into state & storage
+    if (mappedRole === UserRole.CLIENT) {
+      try {
+        const hydrated = await hydrateBewonerAudit();
+        if (hydrated) {
+          const bd = hydrated.buildingDetails;
+          setRenovationStatus(bd.renovationStatus || 'Nee');
+          setRenovationYear(bd.renovationYear || '');
+          setBouwjaar(bd.bouwjaar || '');
+          setFloorArea(bd.floorArea || '');
+          setGboT(bd.floorArea || '');
+          setBuurt(bd.buurt || '');
+          setWijk(bd.wijk || '');
+          setGemeente(bd.gemeente || '');
+          setGebouwhoogte(bd.gebouwhoogte || '');
+          setHasFloorPlans(bd.hasFloorPlans ?? true);
+          isHydratedRef.current = true;
+        }
+      } catch (hydrateErr) {
+        console.warn('Failed to hydrate bewoner audit on login:', hydrateErr);
+      }
+    }
 
     setIsLoggedIn(true);
     setCurrentStep(Step.HOME);
@@ -716,12 +669,28 @@ function App() {
     setCurrentStep(Step.HOME);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      const activeRole = localStorage.getItem('auth_role');
+      const isClient = activeRole === 'CLIENT' || selectedRole === UserRole.CLIENT;
+      if (isClient) {
+        const { flushAllBewonerSync } = await import('./storage/bewonerAutoSync');
+        await flushAllBewonerSync();
+        await resetFilledUserData();
+      }
+    } catch (err) {
+      console.warn('[handleLogout] Error during logout cleanup:', err);
+    }
     setAuthToken(null);
     localStorage.removeItem('auth_role');
     localStorage.removeItem('user_name');
     localStorage.removeItem('user_email');
     localStorage.removeItem('user_avatar');
+    localStorage.removeItem('active_audit_id');
+    localStorage.removeItem('mepa_active_audit_id');
+    localStorage.removeItem('last_loaded_audit_id');
+    localStorage.removeItem('last_loaded_address');
+    isHydratedRef.current = false;
     setIsLoggedIn(false);
     setLoggedInUser('');
     setSelectedRole(UserRole.CLIENT);
@@ -733,23 +702,98 @@ function App() {
   };
 
   const handleResetUserData = async () => {
-    await resetFilledUserData(formData.address);
-    const defaults = createDefaultSnapshot().building;
-    setRenovationStatus(defaults.renovationStatus);
-    setRenovationYear(defaults.renovationYear);
-    setBouwjaar(defaults.bouwjaar);
-    setFloorArea(defaults.floorArea);
-    setVloerenType(defaults.vloerenType);
-    setWandenType(defaults.wandenType);
-    setGboT(defaults.gboT);
-    setLeidingdoorvoeren(defaults.leidingdoorvoeren);
-    setAvr(defaults.avr);
-    setBuurt(defaults.buurt);
-    setWijk(defaults.wijk);
-    setGemeente(defaults.gemeente);
-    setGebouwhoogte(defaults.gebouwhoogte);
-    setHasFloorPlans(defaults.hasFloorPlans);
+    const { cancelAllPendingBewonerSync, setBewonerResetting } = await import('./storage/bewonerAutoSync');
+    setBewonerResetting(true);
+    isHydratedRef.current = false;
+    cancelAllPendingBewonerSync();
     hydrateSeq.current += 1;
+
+    try {
+      let auditId = localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
+      if (!auditId) {
+        try {
+          const audits = await apiRequest('/api/audits', { method: 'GET' });
+          if (Array.isArray(audits) && audits.length > 0) {
+            const addr = (formData.address || '').toLowerCase().trim();
+            const matched = addr
+              ? audits.find(
+                  (a: any) =>
+                    (a.client?.address || '').toLowerCase().trim() === addr ||
+                    (a.building_details?.adres || '').toLowerCase().trim() === addr,
+                )
+              : null;
+            auditId = (matched || audits[0]).id;
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+
+      if (auditId && !auditId.startsWith('cli_')) {
+        await apiRequest(`/api/audits/${auditId}/reset-owner-data`, { method: 'POST' });
+      }
+
+      await resetFilledUserData(formData.address, auditId);
+
+      if (auditId && !auditId.startsWith('cli_')) {
+        localStorage.setItem('active_audit_id', auditId);
+        localStorage.setItem('mepa_active_audit_id', auditId);
+        const hydrated = await hydrateBewonerAudit(auditId);
+        if (hydrated) {
+          const bd = hydrated.buildingDetails;
+          const ex = hydrated.extras || {};
+          setRenovationStatus(bd.renovationStatus || 'Nee');
+          setRenovationYear(bd.renovationYear || '');
+          setBouwjaar(bd.bouwjaar || '');
+          setFloorArea(bd.floorArea || '');
+          setGboT(bd.floorArea || '');
+          setVloerenType(ex.vloerenType || 'Licht');
+          setWandenType(ex.wandenType || 'Licht');
+          setLeidingdoorvoeren(ex.leidingdoorvoeren || '');
+          setAvr(ex.avr || '');
+          setBuurt(bd.buurt || '');
+          setWijk(bd.wijk || '');
+          setGemeente(bd.gemeente || '');
+          setGebouwhoogte(bd.gebouwhoogte || '');
+          setHasFloorPlans(bd.hasFloorPlans ?? null);
+          if (ex.streetviewUrl !== undefined) setStreetviewUrl(ex.streetviewUrl || '');
+          if (ex.latitude || ex.longitude || ex.sv_heading || ex.sv_pitch || ex.sv_zoom) {
+            setFormData(prev => ({
+              ...prev,
+              latitude: ex.latitude ?? prev.latitude,
+              longitude: ex.longitude ?? prev.longitude,
+              sv_heading: ex.sv_heading ?? prev.sv_heading,
+              sv_pitch: ex.sv_pitch ?? prev.sv_pitch,
+              sv_zoom: ex.sv_zoom ?? prev.sv_zoom,
+            }));
+          }
+          hydrateSeq.current += 1;
+          window.setTimeout(() => {
+            isHydratedRef.current = true;
+          }, 100);
+          return;
+        }
+      }
+
+      const defaults = createDefaultSnapshot().building;
+      setRenovationStatus(defaults.renovationStatus);
+      setRenovationYear(defaults.renovationYear);
+      setBouwjaar(defaults.bouwjaar);
+      setFloorArea(defaults.floorArea);
+      setVloerenType(defaults.vloerenType);
+      setWandenType(defaults.wandenType);
+      setGboT(defaults.gboT);
+      setLeidingdoorvoeren(defaults.leidingdoorvoeren);
+      setAvr(defaults.avr);
+      setBuurt(defaults.buurt);
+      setWijk(defaults.wijk);
+      setGemeente(defaults.gemeente);
+      setGebouwhoogte(defaults.gebouwhoogte);
+      setHasFloorPlans(defaults.hasFloorPlans);
+      hydrateSeq.current += 1;
+    } finally {
+      setBewonerResetting(false);
+    }
   };
 
   const handleOpenClientDossier = (profile: FormData, building: AppSnapshotV1['building']) => {
@@ -834,13 +878,17 @@ function App() {
     );
   }
 
-  // Render appropriate page based on currentStep or user role
-  if (isLoggedIn && (selectedRole === UserRole.BACK_OFFICE || selectedRole === UserRole.INSPECTOR || selectedRole === UserRole.BID_INTERN)) {
+  // Render appropriate page based on currentStep or user role or /invoersheet-v2 URL
+  if (
+    window.location.pathname.startsWith('/invoersheet-v2') ||
+    (isLoggedIn && (selectedRole === UserRole.BACK_OFFICE || selectedRole === UserRole.INSPECTOR))
+  ) {
     return (
       <BackOfficePortal 
         onLogout={handleLogout}
-        userName={loggedInUser}
-        userRole={selectedRole}
+        userName={loggedInUser || formData.fullName || 'Demo Inspector'}
+        userRole={selectedRole || UserRole.INSPECTOR}
+        initialView={window.location.pathname.startsWith('/invoersheet-v2') ? 'invoersheet-v2' : undefined}
       />
     );
   }

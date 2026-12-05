@@ -42,6 +42,11 @@ export interface FormData {
   advisorName?: string;
   certificaathouder?: string;
   profilePhoto?: string;
+  latitude?: string | null;
+  longitude?: string | null;
+  sv_heading?: string | null;
+  sv_pitch?: string | null;
+  sv_zoom?: string | null;
 }
 
 // src/types.ts

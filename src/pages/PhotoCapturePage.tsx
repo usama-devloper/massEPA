@@ -2,7 +2,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  Camera, Trash2, CheckCircle, X, Plus,
+  Camera, Trash2, CheckCircle, X, Plus, Ban,
   DoorClosed, Zap, Sofa, Utensils, Accessibility, SettingsIcon, Bath, Bed, DoorOpen, Home, Package, ChevronDown, ChevronUp,
   AlertTriangle
 } from 'lucide-react';
@@ -248,7 +248,8 @@ export function PhotoCapturePage({
   useEffect(() => {
     const handleHouseDesignRoomsChanged = () => {
       refreshInteriorRooms();
-      void loadPhotoCaptureFromStorage().then((data) => {
+      const aid = localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
+      void loadPhotoCaptureFromStorage(aid).then((data) => {
         setInteriorPhotos(data.interior);
         setInteriorDetails(data.interiorDetails ?? {});
         setExtraInteriorCategories(data.extraInteriorCategories ?? {});
@@ -265,58 +266,143 @@ export function PhotoCapturePage({
     let cancelled = false;
 
     const loadData = async () => {
-      // 1. First load other metadata from local storage
-      const data = await loadPhotoCaptureFromStorage();
-      if (cancelled) return;
-      setInteriorDetails(data.interiorDetails ?? {});
-      setExtraInteriorCategories(data.extraInteriorCategories ?? {});
-
-      // 2. Load photos from API
+      // 1. Resolve active audit
+      let activeAudit: any = null;
+      let targetAuditId: string | null = null;
       try {
         const audits = await apiRequest('/api/audits', { method: 'GET' });
         if (cancelled) return;
         if (Array.isArray(audits) && audits.length > 0) {
-          const activeAudit = audits[0];
+          const userEmail = localStorage.getItem('user_email')?.toLowerCase().trim();
+          if (userEmail) {
+            activeAudit = audits.find((a: any) =>
+              a.client?.email?.toLowerCase().trim() === userEmail ||
+              a.client?.user?.email?.toLowerCase().trim() === userEmail
+            );
+          }
+          if (!activeAudit) {
+            targetAuditId = localStorage.getItem('active_audit_id');
+            activeAudit = (targetAuditId ? audits.find((a: any) => a.id === targetAuditId) : null) || audits[0];
+          }
+          if (activeAudit?.id) {
+            targetAuditId = activeAudit.id;
+            localStorage.setItem('active_audit_id', activeAudit.id);
+            localStorage.setItem('mepa_active_audit_id', activeAudit.id);
+          }
+        }
+      } catch (e) {
+        targetAuditId = localStorage.getItem('active_audit_id');
+      }
+
+      // 2. Load metadata from storage for active audit
+      const data = await loadPhotoCaptureFromStorage(targetAuditId);
+      if (cancelled) return;
+      setInteriorDetails(data.interiorDetails ?? {});
+      setExtraInteriorCategories(data.extraInteriorCategories ?? {});
+
+      // 3. Load photos from API for active audit
+      if (activeAudit && activeAudit.id) {
+        try {
           const photos = await apiRequest(`/api/audits/${activeAudit.id}/photos`, { method: 'GET' });
           if (cancelled) return;
           if (Array.isArray(photos)) {
             const ext: ExteriorPhotos = { voor: [], achter: [], links: [], rechts: [] };
             const int: InteriorPhotos = {};
 
+            let auditRooms: any[] = activeAudit.rooms || [];
+            if (!auditRooms.length) {
+              try {
+                const full = await apiRequest(`/api/audits/${activeAudit.id}`, { method: 'GET' });
+                if (full?.rooms) auditRooms = full.rooms;
+              } catch {}
+            }
+
+            const currentAddr = (activeAudit?.building_details?.adres || activeAudit?.client?.address || localStorage.getItem('last_loaded_address') || '').toLowerCase();
+            const isAlienPhoto = (url: string) => {
+              if (!url) return false;
+              const u = url.toLowerCase();
+              if (u.includes('jaagmeent') && !currentAddr.includes('jaagmeent')) return true;
+              if (u.includes('bolacacia') && !currentAddr.includes('bolacacia')) return true;
+              return false;
+            };
+
             photos.forEach((photo: any) => {
-              const categoryLower = (photo.category || '').toLowerCase();
+              if (!photo?.file_url || isAlienPhoto(photo.file_url)) return;
+
+              const categoryLower = (photo.category || '').toLowerCase().trim();
               const isFacadeCategory = ['voor', 'achter', 'links', 'rechts'].includes(categoryLower);
 
               if (photo.scope === 'exterior' || photo.scope === 'external' || isFacadeCategory) {
                 const key = categoryLower as keyof ExteriorPhotos;
-                if (ext[key]) {
+                if (ext[key] && !ext[key].includes(photo.file_url)) {
                   ext[key].push(photo.file_url);
                 }
               } else if (photo.room_id) {
-                const roomId = photo.room_id;
-                const cat = photo.category;
+                let roomId = photo.room_id.trim();
+
+                // Case-insensitive match with active room definitions
+                if (Array.isArray(auditRooms)) {
+                  const matched = auditRooms.find((r: any) => {
+                    const expected = `${r.floor_key}_${r.room_name}`.toLowerCase();
+                    return expected === roomId.toLowerCase();
+                  });
+                  if (matched) {
+                    roomId = `${matched.floor_key}_${matched.room_name}`;
+                  }
+                }
+
+                let cat = photo.category || 'General View';
+                if (cat === 'Window' && (roomId.includes('WOONKAMER') || roomId.includes('DAKKAPEL'))) {
+                  cat = 'Windows';
+                }
+
                 if (!int[roomId]) {
                   int[roomId] = {};
                 }
                 if (!int[roomId][cat]) {
                   int[roomId][cat] = [];
                 }
-                int[roomId][cat].push(photo.file_url);
+                if (!int[roomId][cat].includes(photo.file_url)) {
+                  int[roomId][cat].push(photo.file_url);
+                }
               }
             });
 
             setExteriorPhotos(ext);
             setInteriorPhotos(int);
             photosPersistReadyRef.current = true;
+
+            await savePhotoCaptureToStorage({
+              exterior: ext,
+              interior: int,
+              interiorDetails: data.interiorDetails ?? {},
+              extraInteriorCategories: data.extraInteriorCategories ?? {},
+            }, activeAudit.id);
             return;
           }
+        } catch (err) {
+          console.error('Failed to load photos from API on mount:', err);
         }
-      } catch (err) {
-        console.error('Failed to load photos from API on mount:', err);
       }
 
-      // Fallback to local storage if API failed or empty
-      setExteriorPhotos(data.exterior);
+      // Fallback to local storage only for this active audit
+      const currentAddr = (activeAudit?.building_details?.adres || activeAudit?.client?.address || localStorage.getItem('last_loaded_address') || '').toLowerCase();
+      const isAlien = (url: string) => {
+        if (!url) return false;
+        const u = url.toLowerCase();
+        if (u.includes('jaagmeent') && !currentAddr.includes('jaagmeent')) return true;
+        if (u.includes('bolacacia') && !currentAddr.includes('bolacacia')) return true;
+        return false;
+      };
+
+      const cleanExt: ExteriorPhotos = {
+        voor: (data.exterior?.voor || []).filter(u => !isAlien(u)),
+        achter: (data.exterior?.achter || []).filter(u => !isAlien(u)),
+        links: (data.exterior?.links || []).filter(u => !isAlien(u)),
+        rechts: (data.exterior?.rechts || []).filter(u => !isAlien(u)),
+      };
+
+      setExteriorPhotos(cleanExt);
       setInteriorPhotos(data.interior);
       photosPersistReadyRef.current = true;
     };
@@ -325,6 +411,28 @@ export function PhotoCapturePage({
 
     return () => {
       cancelled = true;
+    };
+  }, []);
+
+  const latestStateRef = useRef({
+    exterior: exteriorPhotos,
+    interior: interiorPhotos,
+    interiorDetails,
+    extraInteriorCategories,
+  });
+  latestStateRef.current = {
+    exterior: exteriorPhotos,
+    interior: interiorPhotos,
+    interiorDetails,
+    extraInteriorCategories,
+  };
+
+  useEffect(() => {
+    return () => {
+      if (photosPersistReadyRef.current) {
+        const aid = localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
+        void savePhotoCaptureToStorage(latestStateRef.current, aid);
+      }
     };
   }, []);
 
@@ -350,7 +458,8 @@ export function PhotoCapturePage({
     const categories = getCategoriesForRoom(uniqueId, roomName);
     let completed = 0;
     categories.forEach(cat => {
-      if ((interiorPhotos[uniqueId]?.[cat]?.length || 0) > 0) completed++;
+      const isNotApplicable = interiorDetails[uniqueId]?.[cat]?.notApplicable === true;
+      if (isNotApplicable || (interiorPhotos[uniqueId]?.[cat]?.length || 0) > 0) completed++;
     });
     return completed;
   };
@@ -363,10 +472,11 @@ export function PhotoCapturePage({
     const categories = getCategoriesForRoom(roomId, roomName);
     if (categories.length === 0) return false;
     for (const cat of categories) {
+      const isNotApplicable = interiorDetails[roomId]?.[cat]?.notApplicable === true;
       const photos = interiorPhotos[roomId]?.[cat] || [];
-      if (photos.length === 0) return false;
+      if (!isNotApplicable && photos.length === 0) return false;
 
-      if (selectedRole !== UserRole.CLIENT) {
+      if (!isNotApplicable && selectedRole !== UserRole.CLIENT) {
         if (isPhotoCaptureDoorCategory(cat)) {
           const doorVal = interiorDetails[roomId]?.[cat]?.doorIsolated;
           if (doorVal !== true && doorVal !== false) return false;
@@ -559,6 +669,9 @@ export function PhotoCapturePage({
       }
       if (!merged.glassType) delete merged.glassType;
       if (!merged.frameType) delete merged.frameType;
+      if (merged.notApplicable !== true) {
+        delete merged.notApplicable;
+      }
 
       if (Object.keys(merged).length === 0) {
         delete roomCategories[category];
@@ -566,13 +679,22 @@ export function PhotoCapturePage({
         roomCategories[category] = merged;
       }
 
+      let next: InteriorCategoryDetails;
       if (Object.keys(roomCategories).length === 0) {
-        const next = { ...prev };
+        next = { ...prev };
         delete next[roomId];
-        return next;
+      } else {
+        next = { ...prev, [roomId]: roomCategories };
       }
 
-      return { ...prev, [roomId]: roomCategories };
+      void savePhotoCaptureToStorage({
+        exterior: exteriorPhotos,
+        interior: interiorPhotos,
+        interiorDetails: next,
+        extraInteriorCategories,
+      });
+
+      return next;
     });
   };
 
@@ -583,10 +705,19 @@ export function PhotoCapturePage({
     });
   };
 
+  const toggleNotApplicable = (roomId: string, category: string) => {
+    const current = getCategoryDetail(roomId, category).notApplicable ?? false;
+    patchCategoryDetail(roomId, category, {
+      notApplicable: !current,
+    });
+  };
+
   const renderCategoryQuestions = (roomId: string, category: string) => {
     const detail = getCategoryDetail(roomId, category);
 
     if (isPhotoCaptureDoorCategory(category)) {
+      if (selectedRole === UserRole.CLIENT) return null;
+
       return (
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-lg bg-white/25 px-3 py-2.5">
           <p className="text-[11px] font-black uppercase tracking-wider text-gray-700">
@@ -1156,12 +1287,12 @@ export function PhotoCapturePage({
                                 <div
                                   key={roomItem.uniqueId}
                                   onClick={() => openInteriorCapture(roomItem.uniqueId, section.id, roomIdx)}
-                                  className={`w-full flex items-center p-4 rounded-2xl transition-all cursor-pointer hover:bg-white/30 ${
-                                    !isComplete ? 'border border-amber-500/30 bg-amber-500/5' : ''
+                                  className={`w-full flex items-center p-4 rounded-2xl transition-all cursor-pointer hover:opacity-90 ${
+                                    !isComplete ? 'border border-amber-500/30 bg-amber-500/5' : 'border border-[#86efac]/80 bg-[#86efac]/20'
                                   }`}
                                   style={{
-                                    background: !isComplete ? 'rgba(245, 158, 11, 0.05)' : 'rgba(255, 255, 255, 0.2)',
-                                    border: !isComplete ? '1px solid rgba(245, 158, 11, 0.3)' : '1px solid rgba(255, 255, 255, 0.3)'
+                                    background: !isComplete ? 'rgba(245, 158, 11, 0.05)' : 'rgba(134, 239, 172, 0.15)',
+                                    border: !isComplete ? '1px solid rgba(245, 158, 11, 0.3)' : '1px solid rgba(134, 239, 172, 0.5)'
                                   }}
                                 >
                                   <div className="flex items-center gap-4">
@@ -1201,7 +1332,7 @@ export function PhotoCapturePage({
                                 className="px-4 py-2 border border-primary/20 text-primary hover:bg-primary/5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5"
                               >
                                 <Home size={12} />
-                                {t('upload.editRoomsButton') || 'Edit House Design Rooms'}
+                                {t('upload.editRoomsButton') || 'Edit rooms'}
                               </button>
                             </div>
                           </div>
@@ -1394,7 +1525,7 @@ export function PhotoCapturePage({
 
           return (
             <div
-              className="fixed inset-0 z-[3700] flex items-end sm:items-center justify-center p-0 sm:p-4 pt-[var(--app-topbar-height)] sm:pt-4 bg-black/20 backdrop-blur-sm"
+              className="fixed inset-0 z-[3700] flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
               onClick={closeInteriorModal}
             >
               <motion.div
@@ -1402,14 +1533,7 @@ export function PhotoCapturePage({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 100, scale: 0.95 }}
                 transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-                className="relative rounded-t-[2.5rem] sm:rounded-[2.5rem] w-full max-w-lg mx-2 sm:mx-auto overflow-hidden flex flex-col shadow-2xl max-h-full sm:max-h-[85vh] min-h-0"
-                style={{
-                  background: 'rgba(255, 255, 255, 0.2)',
-                  backdropFilter: 'blur(25px) saturate(180%)',
-                  WebkitBackdropFilter: 'blur(25px) saturate(180%)',
-                  border: '1px solid rgba(255, 255, 255, 0.4)',
-                  boxShadow: '0 8px 32px 0 rgba(31, 38, 135, 0.1)'
-                }}
+                className="relative rounded-[2.5rem] w-full max-w-lg mx-auto overflow-hidden flex flex-col shadow-2xl max-h-[85vh] min-h-0 bg-[#F4F5F5] border border-white/40"
                 onClick={(e) => e.stopPropagation()}
               >
                 {/* Specular Highlight - Top Edge */}
@@ -1422,8 +1546,7 @@ export function PhotoCapturePage({
 
                 {/* Modal Header */}
                 <div
-                  className="relative p-4 border-b border-white/20 flex justify-between items-center"
-                  style={{ background: 'rgba(255, 255, 255, 0.1)' }}
+                  className="relative p-4 border-b border-black/5 flex justify-between items-center bg-white/40"
                 >
                   <div>
                     <h2 className="font-black text-lg text-gray-900 tracking-tight">
@@ -1431,9 +1554,11 @@ export function PhotoCapturePage({
                     </h2>
                     <p className="text-xs text-gray-600 font-medium">{roomFloor}</p>
                   </div>
-                  <div className="bg-white/40 border border-white/50 px-3 py-1 rounded-full text-sm font-bold text-gray-700 whitespace-nowrap">
-                    {currentRoomIndexInGroup + 1} / {totalRooms}
-                  </div>
+                  {selectedRole !== UserRole.CLIENT && (
+                    <div className="bg-white/40 border border-white/50 px-3 py-1 rounded-full text-sm font-bold text-gray-700 whitespace-nowrap">
+                      {currentRoomIndexInGroup + 1} / {totalRooms}
+                    </div>
+                  )}
                 </div>
 
                 {/* Modal Content - with Swipe Gestures */}
@@ -1492,16 +1617,18 @@ export function PhotoCapturePage({
 
                       const { category } = row;
                       const photos = interiorPhotos[selectedInteriorRoomId]?.[category] || [];
-                      const isCatPhotosComplete = photos.length > 0;
+                      const details = getCategoryDetail(selectedInteriorRoomId, category);
+                      const isNotApplicable = details.notApplicable === true;
+                      const isCatPhotosComplete = isNotApplicable || photos.length > 0;
                       let isCatQuestionsComplete = true;
-                      if (selectedRole !== UserRole.CLIENT) {
+                      if (!isNotApplicable && selectedRole !== UserRole.CLIENT) {
                         if (isPhotoCaptureDoorCategory(category)) {
-                          const doorVal = getCategoryDetail(selectedInteriorRoomId, category).doorIsolated;
+                          const doorVal = details.doorIsolated;
                           if (doorVal !== true && doorVal !== false) isCatQuestionsComplete = false;
                         }
                         if (isPhotoCaptureWindowCategory(category)) {
-                          const glass = getCategoryDetail(selectedInteriorRoomId, category).glassType;
-                          const frame = getCategoryDetail(selectedInteriorRoomId, category).frameType;
+                          const glass = details.glassType;
+                          const frame = details.frameType;
                           if (!glass || !frame) isCatQuestionsComplete = false;
                         }
                       }
@@ -1559,6 +1686,20 @@ export function PhotoCapturePage({
                                 <AlertTriangle size={12} className="flex-shrink-0 text-amber-500 animate-pulse" />
                               )}
                             </button>
+                            {!isExtraInstance && !isPhotoCaptureDoorCategory(category) && (
+                              <button
+                                type="button"
+                                onClick={() => toggleNotApplicable(selectedInteriorRoomId, category)}
+                                className={`flex-shrink-0 rounded-lg border p-2 transition-all active:scale-95 ${
+                                  isNotApplicable
+                                    ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-700'
+                                    : 'border-white/40 bg-white/20 text-gray-600 hover:bg-white/40'
+                                }`}
+                                title={isNotApplicable ? 'Mark as Applicable' : 'Mark as Not Applicable'}
+                              >
+                                <Ban size={14} />
+                              </button>
+                            )}
                             {isExtraInstance && (
                               <button
                                 type="button"

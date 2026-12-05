@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Camera, Check, CheckCircle, FileText, Trash2, Upload, X } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import type { MediaInstructionEntry, MediaInstructionVariant } from '../../config/mediaInstructions';
+import { getPhotoDisplayUrl } from '../../utils/photoApiSync';
 
 export type MediaInstructionStep = 'instructions' | 'review';
 
@@ -109,37 +110,16 @@ export const MediaInstructionModal = ({
     <AnimatePresence>
       {open && (
         <div
-          className={`fixed inset-0 bg-black/20 backdrop-blur-sm ${
-            isBottomSheet
-              ? 'flex items-end sm:items-center justify-center p-0 sm:p-4'
-              : 'flex items-center justify-center p-4'
-          }`}
+          className={`fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4`}
           style={{ zIndex }}
           onClick={handleBackdropClose}
         >
           <motion.div
-            initial={
-              isBottomSheet
-                ? { y: 100, opacity: 0 }
-                : { opacity: 0, scale: 0.95 }
-            }
-            animate={
-              isBottomSheet
-                ? { y: 0, opacity: 1 }
-                : { opacity: 1, scale: 1 }
-            }
-            exit={
-              isBottomSheet
-                ? { y: 100, opacity: 0 }
-                : { opacity: 0, scale: 0.95 }
-            }
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95 }}
             transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-            className={`relative w-full max-w-lg overflow-hidden flex flex-col shadow-2xl ${
-              isBottomSheet
-                ? 'rounded-t-[2.5rem] sm:rounded-[2.5rem] mx-0 sm:mx-auto max-h-[85vh] sm:max-h-[70vh]'
-                : 'rounded-[2.5rem] max-h-[70vh]'
-            }`}
-            style={glassPanelStyle}
+            className={`relative w-full max-w-lg overflow-hidden flex flex-col shadow-2xl rounded-[2.5rem] max-h-[85vh] bg-[#F4F5F5] border border-white/40`}
             onClick={(e) => e.stopPropagation()}
           >
             <div
@@ -267,7 +247,7 @@ export const MediaInstructionModal = ({
                               </div>
                             ) : (
                               <img
-                                src={file.url}
+                                src={getPhotoDisplayUrl(file.url)}
                                 alt={file.name}
                                 className="w-full h-full object-cover"
                                 onError={(e) => {

@@ -1,0 +1,1133 @@
+﻿diff --git a/src/components/common/AppFlaggedLabel.tsx b/src/components/common/AppFlaggedLabel.tsx
+index cd01a22..8183e44 100644
+--- a/src/components/common/AppFlaggedLabel.tsx
++++ b/src/components/common/AppFlaggedLabel.tsx
+@@ -6,6 +6,7 @@ interface AppFlaggedLabelProps {
+   value: 'red' | 'yellow' | 'green' | null | undefined;
+   onChange: (value: 'red' | 'yellow' | 'green' | null) => void;
+   className?: string;
++  role?: string;
+ }
+ 
+ export const AppFlaggedLabel: React.FC<AppFlaggedLabelProps> = ({
+@@ -13,40 +14,49 @@ export const AppFlaggedLabel: React.FC<AppFlaggedLabelProps> = ({
+   value,
+   onChange,
+   className = '',
++  role = 'SYS',
+ }) => {
+   let labelNode;
+ 
+   if (value === 'red') {
+     labelNode = (
+-      <span className="bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full font-black text-[10px] uppercase tracking-wider block w-fit font-sans leading-none">
++      <span className="bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-md font-black text-[10px] uppercase tracking-wider block w-fit font-sans leading-none">
+         {label}
+       </span>
+     );
+   } else if (value === 'yellow') {
+     labelNode = (
+-      <span className="bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full font-black text-[10px] uppercase tracking-wider block w-fit font-sans leading-none">
++      <span className="bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-md font-black text-[10px] uppercase tracking-wider block w-fit font-sans leading-none">
+         {label}
+       </span>
+     );
+   } else if (value === 'green') {
+     labelNode = (
+-      <span className="bg-green-50 text-green-700 border border-green-200 px-2 py-0.5 rounded-full font-black text-[10px] uppercase tracking-wider block w-fit font-sans leading-none">
++      <span className="bg-green-50 text-green-700 border border-green-200 px-2 py-0.5 rounded-md font-black text-[10px] uppercase tracking-wider block w-fit font-sans leading-none">
+         {label}
+       </span>
+     );
+   } else {
+     labelNode = (
+-      <span className="text-on-surface-variant/70 font-bold text-[10px] uppercase tracking-wider leading-tight font-sans">
++      <span className="text-on-surface-variant/70 font-bold text-[10px] uppercase tracking-wider leading-tight font-sans block mb-0.5">
+         {label}
+       </span>
+     );
+   }
+ 
+   return (
+-    <div className={`flex flex-col gap-1 w-full md:w-40 shrink-0 select-none ${className}`}>
++    <div className={`py-1 w-full md:w-[160px] shrink-0 select-none ${className}`}>
+       {labelNode}
+-      <AppFlagPicker value={value} onChange={onChange} size="sm" className="mt-0.5" />
++      <div className="flex items-center gap-1.5 mt-1 ml-0.5">
++        {role && (
++          <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
++            {role}
++          </span>
++        )}
++        <AppFlagPicker value={value} onChange={onChange} size="sm" />
++      </div>
+     </div>
+   );
+ };
+ export default AppFlaggedLabel;
++
+diff --git a/src/components/common/BouwkundigEditModal.tsx b/src/components/common/BouwkundigEditModal.tsx
+index 7a9180c..b0d4f09 100644
+--- a/src/components/common/BouwkundigEditModal.tsx
++++ b/src/components/common/BouwkundigEditModal.tsx
+@@ -306,16 +306,21 @@ export const BouwkundigEditModal: React.FC<BouwkundigEditModalProps> = ({
+           )}
+ 
+           <div>
+-            <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">Vlag / Status</label>
+-            <AppFlagPicker
+-              value={editingRow.flag}
+-              onChange={(val) => {
+-                updateField({ flag: val || undefined  });
+-                if (flagKey && onFlagChange) {
+-                  onFlagChange(flagKey, val || null);
+-                }
+-              }}
+-            />
++            <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1">Vlag / Status</label>
++            <div className="flex items-center gap-1.5 mt-1 ml-0.5">
++              <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
++                SYS
++              </span>
++              <AppFlagPicker
++                value={editingRow.flag}
++                onChange={(val) => {
++                  updateField({ flag: val || undefined  });
++                  if (flagKey && onFlagChange) {
++                    onFlagChange(flagKey, val || null);
++                  }
++                }}
++              />
++            </div>
+           </div>
+ 
+           {editingRow.type !== 'Vloer' && (
+@@ -327,7 +332,7 @@ export const BouwkundigEditModal: React.FC<BouwkundigEditModalProps> = ({
+                 ) : (
+                   data.kozijnen.map((k: any) => {
+                     const linkedTo = k.gevel ? k.gevel.split(',').map((s: string) => s.trim().toLowerCase()) : [];
+-                    const targets = [editingRow.naam, editingRow.gevel, initialRow?.id].filter(Boolean).map((s: string) => s!.toString().trim().toLowerCase());
++                    const targets = [editingRow.naam, editingRow.gevel, initialRow?.id].filter(Boolean).map((s: any) => s!.toString().trim().toLowerCase());
+                     const isLinked = Boolean(targets.some(t => linkedTo.includes(t)));
+                     
+                     return (
+diff --git a/src/components/common/ConstructieEditModal.tsx b/src/components/common/ConstructieEditModal.tsx
+index e5f2cc1..525c1ed 100644
+--- a/src/components/common/ConstructieEditModal.tsx
++++ b/src/components/common/ConstructieEditModal.tsx
+@@ -330,8 +330,12 @@ export const ConstructieEditModal: React.FC<ConstructieEditModalProps> = ({
+           )}
+ 
+           <div>
+-            <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('structural.flagStatus')}</label>
+-            <AppFlagPicker
++            <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1">{t('structural.flagStatus')}</label>
++            <div className="flex items-center gap-1.5 mt-1 ml-0.5">
++              <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
++                SYS
++              </span>
++              <AppFlagPicker
+               value={editingRow.flag}
+               onChange={(val) => {
+                 updateField({ flag: val || undefined  });
+@@ -341,6 +345,8 @@ export const ConstructieEditModal: React.FC<ConstructieEditModalProps> = ({
+               }}
+             />
+           </div>
++        </div>
++
+ 
+           {(editingRow.type === 'Deur' || editingRow.type === 'Raam' || editingRow.type === 'Paneel') && (
+             <div>
+diff --git a/src/components/common/KozijnEditModal.tsx b/src/components/common/KozijnEditModal.tsx
+index 8e6e4c8..9801c5d 100644
+--- a/src/components/common/KozijnEditModal.tsx
++++ b/src/components/common/KozijnEditModal.tsx
+@@ -271,16 +271,21 @@ export const KozijnEditModal: React.FC<KozijnEditModalProps> = ({
+           </div>
+ 
+           <div>
+-            <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('structural.flagStatus') || 'FLAG / STATUS'}</label>
+-            <AppFlagPicker
+-              value={editingRow.flag}
+-              onChange={(val) => {
+-                updateField({ flag: val || undefined  });
+-                if (flagKey && onFlagChange) {
+-                  onFlagChange(flagKey, val || null);
+-                }
+-              }}
+-            />
++            <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1">{t('structural.flagStatus') || 'FLAG / STATUS'}</label>
++            <div className="flex items-center gap-1.5 mt-1 ml-0.5">
++              <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
++                SYS
++              </span>
++              <AppFlagPicker
++                value={editingRow.flag}
++                onChange={(val) => {
++                  updateField({ flag: val || undefined  });
++                  if (flagKey && onFlagChange) {
++                    onFlagChange(flagKey, val || null);
++                  }
++                }}
++              />
++            </div>
+           </div>
+ 
+           <div>
+diff --git a/src/pages/backoffice/ConstructieView.tsx b/src/pages/backoffice/ConstructieView.tsx
+index 1a19761..1ef5d28 100644
+--- a/src/pages/backoffice/ConstructieView.tsx
++++ b/src/pages/backoffice/ConstructieView.tsx
+@@ -519,7 +519,10 @@ const ConstructieView: React.FC<ConstructieViewProps> = ({ data, onChange, allow
+                   </DataTable.Cell>
+ 
+                   <DataTable.Cell className="text-center" onClick={(e) => e.stopPropagation()}>
+-                    <div className="flex items-center justify-center">
++                    <div className="flex items-center justify-center gap-1.5">
++                      <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
++                        SYS
++                      </span>
+                       <AppFlagPicker
+                         value={row.flag}
+                         onChange={(val) => handleUpdateFlag(row, val || undefined)}
+@@ -852,7 +855,11 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
+                       })()}
+                     </DataTable.Cell>
+                     <DataTable.Cell className="text-center w-24" onClick={e => e.stopPropagation()}>
+-                      <div className="flex items-center gap-0.5 w-16 h-[12px] bg-slate-100 border border-slate-200 rounded-[4px] overflow-hidden p-[1px] gap-[1px] shadow-xs mx-auto">
++                      <div className="flex items-center justify-center gap-1.5">
++                        <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
++                          SYS
++                        </span>
++                        <div className="flex items-center gap-0.5 w-16 h-[12px] bg-slate-100 border border-slate-200 rounded-[4px] overflow-hidden p-[1px] gap-[1px] shadow-xs mx-auto">
+                         <button
+                           type="button"
+                           onClick={() => toggleFlag(row.id, 'red')}
+@@ -874,6 +881,7 @@ export const KozijnView: React.FC<KozijnViewProps> = ({ data, kozijnen, construc
+                           title="Verified / Correct"
+                         />
+                       </div>
++                      </div>
+                     </DataTable.Cell>
+                     <DataTable.Cell className="text-center w-16" onClick={e => e.stopPropagation()}>
+                       <div className="flex items-center justify-center gap-1.5">
+diff --git a/src/pages/backoffice/GeometryView.tsx b/src/pages/backoffice/GeometryView.tsx
+index 6a80b2f..dcdaea7 100644
+--- a/src/pages/backoffice/GeometryView.tsx
++++ b/src/pages/backoffice/GeometryView.tsx
+@@ -960,7 +960,10 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab,
+                                 </div>
+                               </td>
+                               <td className="px-4 py-3.5 text-center" onClick={e => e.stopPropagation()}>
+-                                <div className="flex justify-center">
++                                <div className="flex items-center justify-center gap-1.5">
++                                  <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
++                                    SYS
++                                  </span>
+                                   <AppFlagPicker
+                                     value={flags[`bouwkundig_${originalIdx}`]}
+                                     onChange={(val) => toggleFlag(`bouwkundig_${originalIdx}`, val)}
+@@ -1089,7 +1092,10 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab,
+                                 </div>
+                               </td>
+                               <td className="px-4 py-3.5 text-center" onClick={e => e.stopPropagation()}>
+-                                <div className="flex justify-center">
++                                <div className="flex items-center justify-center gap-1.5">
++                                  <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
++                                    SYS
++                                  </span>
+                                   <AppFlagPicker
+                                     value={flags[`bouwkundig_${originalIdx}`]}
+                                     onChange={(val) => toggleFlag(`bouwkundig_${originalIdx}`, val)}
+@@ -1230,7 +1236,10 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab,
+                                 </div>
+                               </td>
+                               <td className="px-4 py-3.5 text-center" onClick={e => e.stopPropagation()}>
+-                                <div className="flex justify-center">
++                                <div className="flex items-center justify-center gap-1.5">
++                                  <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
++                                    SYS
++                                  </span>
+                                   <AppFlagPicker
+                                     value={flags[`bouwkundig_${originalIdx}`]}
+                                     onChange={(val) => toggleFlag(`bouwkundig_${originalIdx}`, val)}
+@@ -1361,7 +1370,10 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab,
+                                 </div>
+                               </td>
+                               <td className="px-4 py-3.5 text-center" onClick={e => e.stopPropagation()}>
+-                                <div className="flex justify-center">
++                                <div className="flex items-center justify-center gap-1.5">
++                                  <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
++                                    SYS
++                                  </span>
+                                   <AppFlagPicker
+                                     value={flags[`bouwkundig_${originalIdx}`]}
+                                     onChange={(val) => toggleFlag(`bouwkundig_${originalIdx}`, val)}
+@@ -1472,8 +1484,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab,
+                             <td className="px-4 py-3.5 font-semibold text-on-surface-variant">{row.zonwering ? translateOverstekOption(row.zonwering, t) : '-'}</td>
+ 
+                             <td className="px-4 py-3.5 text-center" onClick={e => e.stopPropagation()}>
+-                              <div className="flex justify-center">
+-                                <AppFlagPicker
++                              <div className="flex items-center justify-center gap-1.5">
++                                  <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
++                                    SYS
++                                  </span>
++                                  <AppFlagPicker
+                                   value={flags[`overstek_${idx}`]}
+                                   onChange={(val) => toggleFlag(`overstek_${idx}`, val)}
+                                   size="sm"
+@@ -1636,8 +1651,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab,
+                               })()}
+                             </td>
+                             <td className="px-4 py-3 text-center" onClick={e => e.stopPropagation()}>
+-                              <div className="flex justify-center">
+-                                <AppFlagPicker
++                              <div className="flex items-center justify-center gap-1.5">
++                                  <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
++                                    SYS
++                                  </span>
++                                  <AppFlagPicker
+                                   value={flags[`library_${kz.id}`]}
+                                   onChange={(val) => toggleFlag(`library_${kz.id}`, val)}
+                                   size="sm"
+diff --git a/src/pages/backoffice/IdentificatieView.tsx b/src/pages/backoffice/IdentificatieView.tsx
+index d1d5e3f..e565104 100644
+--- a/src/pages/backoffice/IdentificatieView.tsx
++++ b/src/pages/backoffice/IdentificatieView.tsx
+@@ -47,21 +47,32 @@ const useInspectorFlags = (data: InspectionData) => {
+     } else if (status === 'green') {
+       labelNode = <span className="bg-green-50 text-green-700 border border-green-200 px-2 py-0.5 rounded-full font-black text-[10px] uppercase tracking-wider block w-fit">{label}</span>;
+     } else {
+-      labelNode = <span className="text-on-surface-variant/70 font-bold text-[10px] uppercase tracking-wider leading-tight">{label}</span>;
++      labelNode = <span className="text-on-surface-variant/70 font-bold text-[10px] uppercase tracking-wider leading-tight block mb-0.5">{label}</span>;
+     }
++    
++    // Default role for Identificatie fields
++    const roleBadge = 'SYS';
++    
+     return (
+-      <div className="flex flex-col gap-1 w-full md:w-40 shrink-0 select-none">
++      <div className="py-1 w-full md:w-[160px] shrink-0 select-none">
+         {labelNode}
+-        <div className="flex items-center gap-0.5 w-16 h-2 rounded overflow-hidden mt-0.5">
+-          <button type="button" onClick={() => toggleFlag(fieldKey, 'red')}
+-            className={`flex-1 h-full cursor-pointer transition-all duration-150 ${status === 'red' ? 'bg-red-600' : 'bg-red-200/30 hover:bg-red-200/60'}`}
+-            title="Action required / Missing" />
+-          <button type="button" onClick={() => toggleFlag(fieldKey, 'yellow')}
+-            className={`flex-1 h-full cursor-pointer transition-all duration-150 ${status === 'yellow' ? 'bg-amber-500' : 'bg-amber-200/30 hover:bg-amber-200/60'}`}
+-            title="Needs review" />
+-          <button type="button" onClick={() => toggleFlag(fieldKey, 'green')}
+-            className={`flex-1 h-full cursor-pointer transition-all duration-150 ${status === 'green' ? 'bg-green-600' : 'bg-green-200/30 hover:bg-green-200/60'}`}
+-            title="Verified / OK" />
++        <div className="flex items-center gap-1.5 mt-1 ml-0.5">
++          {roleBadge && (
++            <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
++              {roleBadge}
++            </span>
++          )}
++          <div className="flex items-center gap-0.5 w-16 h-2.5 rounded overflow-hidden">
++            <button type="button" onClick={() => toggleFlag(fieldKey, 'red')}
++              className={`flex-1 h-full cursor-pointer transition-all duration-150 ${status === 'red' ? 'bg-red-600' : 'bg-red-200/30 hover:bg-red-200/60'}`}
++              title="Action required / Missing" />
++            <button type="button" onClick={() => toggleFlag(fieldKey, 'yellow')}
++              className={`flex-1 h-full cursor-pointer transition-all duration-150 ${status === 'yellow' ? 'bg-amber-500' : 'bg-amber-200/30 hover:bg-amber-200/60'}`}
++              title="Needs review" />
++            <button type="button" onClick={() => toggleFlag(fieldKey, 'green')}
++              className={`flex-1 h-full cursor-pointer transition-all duration-150 ${status === 'green' ? 'bg-green-600' : 'bg-green-200/30 hover:bg-green-200/60'}`}
++              title="Verified / OK" />
++          </div>
+         </div>
+       </div>
+     );
+diff --git a/src/pages/backoffice/InstallatieView.tsx b/src/pages/backoffice/InstallatieView.tsx
+index 3e4c329..ae15c25 100644
+--- a/src/pages/backoffice/InstallatieView.tsx
++++ b/src/pages/backoffice/InstallatieView.tsx
+@@ -677,7 +677,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+           </button>
+         </div>
+ 
+-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
++        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+           {installations.map((inst) => (
+             <div key={inst.id} className="w-full flex flex-col gap-2">
+               {/* Installation Summary Card */}
+@@ -850,9 +850,9 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+           <h2 className="text-sm font-black text-on-background uppercase tracking-tight">{t('installations.editAllInstallations')}</h2>
+         </div>
+ 
+-        <div className="bg-white border border-outline-variant/10 rounded-2xl overflow-x-auto shadow-sm">
+-          <table className="w-full min-w-[800px] border-collapse">
+-            <thead>
++        <div className="bg-white border border-outline-variant/10 rounded-2xl overflow-hidden shadow-sm">
++          <table className="w-full block md:table border-collapse">
++            <thead className="hidden md:table-header-group">
+               <tr className="bg-gray-50 border-b border-outline-variant/10">
+                 <th className="px-4 py-3 text-left text-[11px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('installations.name')}</th>
+                 <th className="px-4 py-3 text-left text-[11px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('installations.system')}</th>
+@@ -860,30 +860,33 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+                 <th className="px-4 py-3 text-center text-[11px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('installations.actions')}</th>
+               </tr>
+             </thead>
+-            <tbody className="divide-y divide-outline-variant/5">
++            <tbody className="block md:table-row-group divide-y divide-outline-variant/5">
+               {installations.map((inst) => (
+-                <tr key={inst.id} className="hover:bg-gray-50/50 transition-colors">
+-                  <td className="px-4 py-3">
++                <tr key={inst.id} className="block md:table-row border-b md:border-none border-gray-100 hover:bg-gray-50/50 transition-colors p-4 md:p-0">
++                  <td className="block md:table-cell px-2 py-2 md:px-4 md:py-3">
++                    <span className="md:hidden text-[9px] font-black text-on-surface-variant/40 uppercase tracking-wider block mb-1">{t('installations.name')}</span>
+                     <div className="text-xs font-bold text-on-background">
+                       {getFullName(inst)}
+                     </div>
+                   </td>
+-                  <td className="px-4 py-3">
++                  <td className="block md:table-cell px-2 py-2 md:px-4 md:py-3">
++                    <span className="md:hidden text-[9px] font-black text-on-surface-variant/40 uppercase tracking-wider block mb-1">{t('installations.system')}</span>
+                     <LocalSelect className="w-full px-3 py-1.5 text-xs bg-gray-50 border border-outline-variant/15 rounded-lg focus:ring-2 focus:ring-primary outline-none font-semibold cursor-pointer">
+                       <option value="Individueel">{t('installations.systemTypes.individual')}</option>
+                       <option value="Collectief">{t('installations.systemTypes.collective')}</option>
+                       <option value="Stadsverwarming">{t('installations.generatorTypes.thirdPartyHeat')}</option>
+                     </LocalSelect>
+                   </td>
+-                  <td className="px-4 py-3">
++                  <td className="block md:table-cell px-2 py-2 md:px-4 md:py-3">
++                    <span className="md:hidden text-[9px] font-black text-on-surface-variant/40 uppercase tracking-wider block mb-1">{t('installations.deviceCount')}</span>
+                     <input
+                       type="number"
+-                      className="w-24 px-3 py-1.5 text-xs bg-gray-50 border border-outline-variant/15 rounded-lg focus:ring-2 focus:ring-primary outline-none font-bold"
++                      className="w-full md:w-24 px-3 py-1.5 text-xs bg-gray-50 border border-outline-variant/15 rounded-lg focus:ring-2 focus:ring-primary outline-none font-bold"
+                       defaultValue="1"
+                     />
+                   </td>
+-                  <td className="px-4 py-3">
+-                    <div className="flex items-center justify-center gap-1.5">
++                  <td className="block md:table-cell px-2 py-2 md:px-4 md:py-3 border-t border-gray-100 mt-2 md:mt-0 md:border-none">
++                    <div className="flex items-center justify-start md:justify-center gap-1.5 pt-2 md:pt-0">
+                       <button
+                         type="button"
+                         onClick={() => handleCopyInstallatie(inst.id)}
+@@ -1197,7 +1200,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+                     <span className="text-[9px] bg-primary/10 text-primary px-2 py-0.5 rounded-md font-black uppercase tracking-wide">{t('installations.heating.generator1')}</span>
+                   </div>
+                   <div className="space-y-4">
+-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
++                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                       <FieldGroup label={renderLabelWithFlags('verwarmSpecsBcrg', t('installations.heating.installationYear'))}>
+                         <input
+                           type="number"
+@@ -1293,7 +1296,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+                         )}
+                       </>
+                     )}
+-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
++                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                       <FieldGroup label={renderLabelWithFlags('verwarmHrKlasse', t('installations.heating.hrClass'))}>
+                         <LocalSelect
+                           label={t('installations.heating.hrClass')}
+@@ -1447,7 +1450,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+                 <div className="bg-gray-50/50 p-5 rounded-2xl border border-outline-variant/10 space-y-4">
+                   <h3 className="text-xs font-black text-on-surface-variant/50 uppercase tracking-widest">{t('installations.tapwater.systemGenerator')}</h3>
+                   <div className="space-y-4">
+-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
++                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                       <FieldGroup label={renderLabelWithFlags('tapTypeOpwekker', t('installations.tapwater.generatorType'))}>
+                         <LocalSelect
+                           label={t('installations.tapwater.generatorType')}
+@@ -1505,7 +1508,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+                 <div className="bg-gray-50/50 p-5 rounded-2xl border border-outline-variant/10 space-y-4">
+                   <h3 className="text-xs font-black text-on-surface-variant/50 uppercase tracking-widest">{t('installations.tapwater.distribution')}</h3>
+                   <div className="space-y-4">
+-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
++                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                       <FieldGroup label={renderLabelWithFlags('tapAfgifteKeuken', t('installations.tapwater.kitchenDelivery'))}>
+                         <LocalSelect
+                           label={t('installations.tapwater.kitchenDelivery')}
+@@ -1541,7 +1544,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+                         </LocalSelect>
+                       </FieldGroup>
+                     </div>
+-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
++                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                       <FieldGroup label={renderLabelWithFlags('tapCirculatieleiding', t('installations.tapwater.circulationPipe'))}>
+                         <LocalSelect
+                           label={t('installations.tapwater.circulationPipe')}
+@@ -1667,7 +1670,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+                       </LocalSelect>
+                     </FieldGroup>
+ 
+-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
++                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                       <FieldGroup label={renderLabelWithFlags('ventSpecsBcrg', t('installations.heating.installationYear'))}>
+                         <input
+                           type="number"
+@@ -1771,7 +1774,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+                       </FieldGroup>
+ 
+                       {ventSysteemType === 'D' && (
+-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
++                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                           <FieldGroup label={renderLabelWithFlags('ventBypass', t('installations.ventilation.bypassPresent'))}>
+                             <LocalSelect
+                               label={t('installations.ventilation.bypassPresent')}
+@@ -1842,7 +1845,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+                       )}
+ 
+                       {ventilatorSelection === 'Onbekend' && (
+-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
++                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                           <FieldGroup label={renderLabelWithFlags('ventMotorType', t('installations.ventilation.motorType'))}>
+                             <LocalSelect
+                               label={t('installations.ventilation.motorType')}
+@@ -1964,7 +1967,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+                         <option value="Met indirecte verdamping">{t('installations.cooling.expIndirect')}</option>
+                       </LocalSelect>
+                     </FieldGroup>
+-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
++                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                       <FieldGroup label={renderLabelWithFlags('koelDistributiemedium', t('installations.cooling.medium'))}>
+                         <LocalSelect
+                           label={t('installations.cooling.medium')}
+@@ -2136,7 +2139,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+                 <div className="bg-white p-5 rounded-2xl border border-outline-variant/10 shadow-sm">
+                   <h3 className="text-xs font-black text-on-surface-variant/50 uppercase tracking-widest mb-3">{t('installations.solar.configuration')}</h3>
+                   <div className="space-y-4">
+-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
++                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                       <FieldGroup label={renderLabelWithFlags('zonWattpiekvermogen', pvType.includes('PV') ? t('installations.solar.power') : t('installations.solar.area'))}>
+                         <input
+                           type="number"
+@@ -2154,7 +2157,7 @@ const InstallatieView: React.FC<InstallatieViewProps> = ({ data, onChange: props
+                         />
+                       </FieldGroup>
+                     </div>
+-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
++                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                       <FieldGroup label={renderLabelWithFlags('zonOrientatie', t('installations.solar.orientation'))}>
+                         <LocalSelect
+                           label={t('installations.solar.orientation')}
+diff --git a/src/pages/backoffice/InventoryView.tsx b/src/pages/backoffice/InventoryView.tsx
+index bc1bf6f..c196a52 100644
+--- a/src/pages/backoffice/InventoryView.tsx
++++ b/src/pages/backoffice/InventoryView.tsx
+@@ -461,7 +461,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
+                 initial={{ opacity: 0, y: 12 }}
+                 animate={{ opacity: 1, y: 0 }}
+                 transition={{ delay: 0.1 + index * 0.05 }}
+-                className="w-full bg-white border border-outline-variant/10 rounded-2xl p-5 hover:border-primary/20 hover:shadow-md transition-all flex items-center justify-between group shadow-sm"
++                className="w-full bg-white border border-outline-variant/10 rounded-2xl p-5 hover:border-primary/20 hover:shadow-md transition-all flex flex-col md:flex-row md:items-center justify-between gap-4 group shadow-sm"
+               >
+                 <div className="flex items-center gap-4">
+                   {/* Decorative Icon */}
+@@ -490,10 +490,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
+                   </div>
+                 </div>
+ 
+-                <div className="flex items-center gap-3 shrink-0 flex-wrap sm:flex-nowrap">
++                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0 w-full md:w-auto">
+                   {/* Assign Inspector Selector Dropdown */}
+                   {!isInspectorRole && (
+-                    <div className="flex flex-col min-w-[170px]">
++                    <div className="flex flex-col flex-1 sm:flex-none sm:min-w-[170px]">
+                       <label className="text-[9px] font-black uppercase text-on-surface-variant/40 tracking-wider mb-1">
+                         {tr('inventory.assignInspector', 'Toegewezen Inspecteur')}
+                       </label>
+@@ -531,7 +531,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
+                       }
+                       onStartAudit(audit.rawRecord);
+                     }}
+-                    className="px-5 py-2.5 bg-primary hover:bg-primary-dark text-white text-xs font-black rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-sm uppercase tracking-wider shrink-0 active:scale-[0.98] self-end sm:self-auto"
++                    className="px-5 py-2.5 bg-primary hover:bg-primary-dark text-white text-xs font-black rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm uppercase tracking-wider active:scale-[0.98] w-full sm:w-auto"
+                   >
+                     <span>{t('inventory.startAudit')}</span>
+                   </button>
+diff --git a/src/pages/backoffice/InvoersheetView.tsx b/src/pages/backoffice/InvoersheetView.tsx
+index 02ab80a..b1b804d 100644
+--- a/src/pages/backoffice/InvoersheetView.tsx
++++ b/src/pages/backoffice/InvoersheetView.tsx
+@@ -20,7 +20,9 @@ import {
+   Pencil,
+   Printer,
+   X,
+-  Upload
++  Upload,
++  ArrowLeft,
++  Save
+ } from 'lucide-react';
+ import { useLanguage } from '../../context/LanguageContext';
+ import { PhotoViewerModal } from '../../components/common/PhotoViewerModal';
+@@ -1349,25 +1351,25 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+     let labelNode;
+     if (flag === 'red') {
+       labelNode = (
+-        <span className="bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full font-black text-[9px] uppercase tracking-wider block w-fit font-sans leading-none">
++        <span className="bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-lg font-black text-[9px] uppercase tracking-wider block w-fit font-sans leading-none">
+           {label}
+         </span>
+       );
+     } else if (flag === 'yellow') {
+       labelNode = (
+-        <span className="bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full font-black text-[9px] uppercase tracking-wider block w-fit font-sans leading-none">
++        <span className="bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-lg font-black text-[9px] uppercase tracking-wider block w-fit font-sans leading-none">
+           {label}
+         </span>
+       );
+     } else if (flag === 'green') {
+       labelNode = (
+-        <span className="bg-green-50 text-green-700 border border-green-200 px-2 py-0.5 rounded-full font-black text-[9px] uppercase tracking-wider block w-fit font-sans leading-none">
++        <span className="bg-green-50 text-green-700 border border-green-200 px-2 py-0.5 rounded-lg font-black text-[9px] uppercase tracking-wider block w-fit font-sans leading-none">
+           {label}
+         </span>
+       );
+     } else {
+       labelNode = (
+-        <label className="text-[9px] font-black text-on-surface-variant/40 tracking-wider block uppercase font-sans">
++        <label className="text-[9px] font-black text-on-surface-variant/40 tracking-wider block uppercase font-sans mb-0.5">
+           {label}
+         </label>
+       );
+@@ -1416,30 +1418,30 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+     const roleBadge = fieldRoles[pathOrLocalKey] || defaultRoleBadge;
+ 
+     return (
+-      <div className="w-full flex flex-col">
+-        <div className="flex items-center gap-1.5 mb-1.5 justify-between">
+-          {labelNode}
+-          <div className="flex items-center gap-1.5">
+-            {roleBadge && (
+-              <span className="text-[8px] font-black text-neutral-900 tracking-wider leading-none select-none">
+-                {roleBadge}
+-              </span>
+-            )}
+-            {readOnly ? (
+-              (() => {
+-                const currentFlag = fieldFlags[pathOrLocalKey];
+-                let colorClass = 'bg-neutral-200 border-neutral-300';
+-                if (currentFlag === 'red') colorClass = 'bg-red-500 border-red-600';
+-                else if (currentFlag === 'yellow') colorClass = 'bg-amber-400 border-amber-500';
+-                else if (currentFlag === 'green') colorClass = 'bg-green-500 border-green-600';
+-                return <span className={`w-2.5 h-2.5 rounded-full border ${colorClass} inline-block`} />;
+-              })()
+-            ) : (
+-              renderFlagCycleClicker(pathOrLocalKey)
+-            )}
++        <div className="w-full flex flex-col">
++          <div className="py-1 w-full mb-1">
++            {labelNode}
++            <div className="flex items-center gap-1.5 mt-1 ml-0.5">
++              {roleBadge && (
++                <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none select-none">
++                  {roleBadge}
++                </span>
++              )}
++              {readOnly ? (
++                (() => {
++                  const currentFlag = fieldFlags[pathOrLocalKey];
++                  let colorClass = 'bg-neutral-200 border-neutral-300';
++                  if (currentFlag === 'red') colorClass = 'bg-red-500 border-red-600';
++                  else if (currentFlag === 'yellow') colorClass = 'bg-amber-400 border-amber-500';
++                  else if (currentFlag === 'green') colorClass = 'bg-green-500 border-green-600';
++                  return <span className={`w-2.5 h-2.5 rounded-full border ${colorClass} inline-block`} />;
++                })()
++              ) : (
++                renderFlagCycleClicker(pathOrLocalKey)
++              )}
++            </div>
+           </div>
+-        </div>
+-        <div className={`flex items-center justify-between gap-2 min-h-[40px] px-3 py-2 rounded-xl border transition duration-150 ${borderStyle}`}>
++          <div className={`flex items-center justify-between gap-2 min-h-[40px] px-3 py-2 rounded-xl border transition duration-150 w-full flex-1 ${borderStyle}`}>
+           {type === 'select' && options ? (
+             <>
+               <select
+@@ -1602,47 +1604,70 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+         }
+       `}</style>
+ 
+-      <div className="no-print bg-white border-b border-[#e1e3e4] px-6 py-4 flex flex-wrap items-center justify-between gap-4 shrink-0 shadow-xs">
+-        <div className="flex bg-neutral-100 p-1 rounded-xl gap-0.5 text-[11px] font-black border border-neutral-250 uppercase tracking-wider">
+-          <button
+-            type="button"
+-            onClick={() => setActiveTab('p1')}
+-            className={`px-3 py-2 rounded-lg transition-all cursor-pointer ${activeTab === 'p1' ? 'bg-primary text-white shadow-xs' : 'text-neutral-600 hover:text-neutral-900'}`}
+-          >
+-            Identificatie & Algemeen
+-          </button>
+-          <button
+-            type="button"
+-            onClick={() => setActiveTab('p2')}
+-            className={`px-3 py-2 rounded-lg transition-all cursor-pointer ${activeTab === 'p2' ? 'bg-primary text-white shadow-xs' : 'text-neutral-600 hover:text-neutral-900'}`}
+-          >
+-            Installaties
+-          </button>
++      <div className="no-print sticky top-0 z-30 bg-white border-b border-[#e1e3e4] px-4 md:px-6 py-3 flex flex-col md:flex-row items-center justify-between gap-4 shrink-0 shadow-md">
++        <div className="flex items-center gap-3 w-full md:w-auto">
++          {onViewChange && (
++            <button
++              type="button"
++              onClick={() => onViewChange('inventory')}
++              className="p-2 hover:bg-neutral-100 rounded-xl transition-colors cursor-pointer text-neutral-600 shrink-0"
++              title="Terug naar overzicht"
++            >
++              <ArrowLeft size={20} />
++            </button>
++          )}
++          <div className="flex overflow-x-auto whitespace-nowrap no-scrollbar bg-neutral-100 p-1 rounded-xl gap-0.5 text-[11px] font-black border border-neutral-250 uppercase tracking-wider flex-1">
++            <button
++              type="button"
++              onClick={() => setActiveTab('p1')}
++              className={`px-3 py-2 rounded-lg transition-all cursor-pointer ${activeTab === 'p1' ? 'bg-primary text-white shadow-xs' : 'text-neutral-600 hover:text-neutral-900'}`}
++            >
++              Identificatie & Algemeen
++            </button>
++            <button
++              type="button"
++              onClick={() => setActiveTab('p2')}
++              className={`px-3 py-2 rounded-lg transition-all cursor-pointer ${activeTab === 'p2' ? 'bg-primary text-white shadow-xs' : 'text-neutral-600 hover:text-neutral-900'}`}
++            >
++              Installaties
++            </button>
++            <button
++              type="button"
++              onClick={() => setActiveTab('p3')}
++              className={`px-3 py-2 rounded-lg transition-all cursor-pointer ${activeTab === 'p3' ? 'bg-primary text-white shadow-xs' : 'text-neutral-600 hover:text-neutral-900'}`}
++            >
++              Constructies
++            </button>
++            <button
++              type="button"
++              onClick={() => setActiveTab('p4')}
++              className={`px-3 py-2 rounded-lg transition-all cursor-pointer ${activeTab === 'p4' ? 'bg-primary text-white shadow-xs' : 'text-neutral-600 hover:text-neutral-900'}`}
++            >
++              Bouwkundig
++            </button>
++          </div>
++        </div>
++
++        <div className="flex items-center gap-2 w-full md:w-auto justify-end">
+           <button
+             type="button"
+-            onClick={() => setActiveTab('p3')}
+-            className={`px-3 py-2 rounded-lg transition-all cursor-pointer ${activeTab === 'p3' ? 'bg-primary text-white shadow-xs' : 'text-neutral-600 hover:text-neutral-900'}`}
++            onClick={() => { if (onViewChange) onViewChange('inventory'); }}
++            className="flex md:hidden items-center justify-center gap-1.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-700 px-4 py-2 rounded-xl text-[11px] font-black uppercase tracking-wider transition cursor-pointer shadow-sm active:scale-[0.98] font-sans flex-1"
+           >
+-            Constructies
++            <Save size={14} />
++            <span>Opslaan</span>
+           </button>
+           <button
+             type="button"
+-            onClick={() => setActiveTab('p4')}
+-            className={`px-3 py-2 rounded-lg transition-all cursor-pointer ${activeTab === 'p4' ? 'bg-primary text-white shadow-xs' : 'text-neutral-600 hover:text-neutral-900'}`}
++            onClick={handlePrintA4}
++            className="flex items-center justify-center gap-2 bg-primary hover:bg-primary-dark text-white px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-xs active:scale-[0.98] font-sans flex-1 md:flex-none"
++            title="Exporteer Invoersheet als A4 PDF document"
+           >
+-            Bouwkundig
++            <Printer size={15} />
++            <span className="hidden sm:inline">Exporteer A4 PDF</span>
++            <span className="sm:hidden">Exporteer</span>
+           </button>
+         </div>
+-
+-        <button
+-          type="button"
+-          onClick={handlePrintA4}
+-          className="flex items-center gap-2 bg-primary hover:bg-primary-dark text-white px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-xs active:scale-[0.98] font-sans"
+-          title="Exporteer Invoersheet als A4 PDF document"
+-        >
+-          <Printer size={15} />
+-          <span>Exporteer A4 PDF</span>
+-        </button>
+       </div>
+ 
+       <div className="flex-1 overflow-y-auto p-6 flex flex-col items-center w-full">
+@@ -1677,7 +1702,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                       <span>Bewoner</span>
+ 
+                     </h3>
+-                    <div className="border border-outline-variant/10 rounded-2xl bg-white p-4.5 shadow-2xs">
++                    <div className="border-0 md:border md:border-outline-variant/10 rounded-2xl bg-white pl-3 pr-1 py-3 md:p-4.5 shadow-none md:shadow-2xs">
+                       <div className="grid grid-cols-1 md:grid-cols-3 print:grid-cols-3 gap-x-6 gap-y-4">
+                         {renderFormCell('Name', data.algemeen?.bewoner?.persoon || 'Mevrouw S. van Wessum', 'algemeen.bewoner.persoon')}
+                         {renderFormCell('Contact', data.algemeen?.bewoner?.telefoon || '+621354340', 'algemeen.bewoner.telefoon')}
+@@ -1694,7 +1719,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                       <span>Inspecteur</span>
+ 
+                     </h3>
+-                    <div className="border-t border-r border-b border-l-4 border-l-primary border-outline-variant/10 rounded-2xl bg-white p-4.5 shadow-2xs">
++                    <div className="border-t border-r border-b border-l-4 border-l-primary border-outline-variant/10 rounded-2xl bg-white pl-3 pr-1 py-3 md:p-4.5 shadow-none md:shadow-2xs">
+                       <div className="grid grid-cols-1 md:grid-cols-3 print:grid-cols-3 gap-x-6 gap-y-4">
+                         {renderFormCell('Inspecteur Name', data.algemeen?.inspector?.adviseur || 'Mevrouw S. van Wessum', 'algemeen.inspector.adviseur')}
+                         {renderFormCell('Adress', data.algemeen?.inspector?.adres || '-', 'algemeen.inspector.adres')}
+@@ -1720,7 +1745,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                       <span>BID Intern</span>
+ 
+                     </h3>
+-                    <div className="border border-outline-variant/10 rounded-2xl bg-white p-4.5 shadow-2xs">
++                    <div className="border-0 md:border md:border-outline-variant/10 rounded-2xl bg-white pl-3 pr-1 py-3 md:p-4.5 shadow-none md:shadow-2xs">
+                       <div className="grid grid-cols-1 md:grid-cols-3 print:grid-cols-3 gap-x-6 gap-y-4">
+                         {renderFormCell('Volledige naam', data.algemeen?.bidIntern?.fullName || '-', 'algemeen.bidIntern.fullName')}
+                         {renderFormCell('Telefoonnummer', data.algemeen?.bidIntern?.phoneNumber || '-', 'algemeen.bidIntern.phoneNumber')}
+@@ -1740,8 +1765,8 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+ 
+                   <div className="print:break-inside-avoid">
+                     <h3 className="text-xs font-black text-primary mb-3 uppercase tracking-wide font-sans">General details</h3>
+-                    <div className="border-t border-r border-b border-l-4 border-l-primary border-outline-variant/10 rounded-2xl bg-white p-4.5 shadow-2xs">
+-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 print:grid-cols-4 gap-4">
++                    <div className="border-t border-r border-b border-l-4 border-l-primary border-outline-variant/10 rounded-2xl bg-white pl-3 pr-1 py-3 md:p-4.5 shadow-none md:shadow-2xs">
++                      <div className="grid grid-cols-1 lg:grid-cols-2 md:grid-cols-4 print:grid-cols-4 gap-4">
+                         {renderFormCell('Bouwfase', data.algemeen?.woning?.bouwfase || 'Bestaande bouw', 'algemeen.woning.bouwfase', false, 'select', ['Bestaande bouw', 'Nieuwbouw', 'Renovatie'])}
+                         {renderFormCell('Opnametype', data.algemeen?.woning?.opname || 'Basisopname', 'algemeen.woning.opname', false, 'select', ['Basisopname', 'Detailopname'])}
+                         {renderFormCell('Adress', data.algemeen?.woning?.adres || 'Finstraat 1', 'algemeen.woning.adres')}
+@@ -1764,8 +1789,8 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+ 
+                   <div className="pt-1 print:break-inside-avoid">
+                     <h3 className="text-xs font-black text-primary mb-1.5 uppercase tracking-wide">Technical details</h3>
+-                    <div className="border-t border-r border-b border-l-4 border-l-primary border-outline-variant/10 rounded-2xl bg-white p-4.5 shadow-2xs">
+-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 print:grid-cols-4 gap-4">
++                    <div className="border-t border-r border-b border-l-4 border-l-primary border-outline-variant/10 rounded-2xl bg-white pl-3 pr-1 py-3 md:p-4.5 shadow-none md:shadow-2xs">
++                      <div className="grid grid-cols-1 lg:grid-cols-2 md:grid-cols-4 print:grid-cols-4 gap-4">
+                         {renderFormCell('Gebouwtype', data.algemeen?.woning?.gebouwtype || 'Detached house', 'algemeen.woning.gebouwtype', false, 'select', ['Detached house', 'Apartment building unit', 'Detached house (non-self-contained units)', 'Apartment (non-self-contained units)'])}
+                         {renderFormCell('Subtype', data.algemeen?.woning?.subtype || 'midTerrace', 'algemeen.woning.subtype', false, 'select', ['detached', 'endTerrace', 'midTerrace', 'semiDetached'])}
+                         {renderFormCell('Daktype', data.algemeen?.woning?.daktype || 'pitchedRoof', 'algemeen.woning.daktype', false, 'select', ['pitchedRoof', 'partlyFlat', 'flatRoof'])}
+@@ -1918,11 +1943,11 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                     return (
+                       <div
+                         key={inst.id}
+-                        className="space-y-6 border border-neutral-200/80 rounded-3xl p-6 relative shadow-xs transition duration-200 print:border-none print:ring-0 print:shadow-none print:p-0 bg-white"
++                        className="space-y-4 md:space-y-6 border-0 md:border md:border-neutral-200/80 rounded-2xl md:rounded-3xl py-5 md:p-6 relative shadow-xs transition duration-200 print:border-none print:ring-0 print:shadow-none print:p-0 bg-white md:bg-white"
+                       >
+                         {/* Header & 3.1 Ventilatie wrapped together so they never split across page breaks */}
+                         <div className="space-y-6 print:break-inside-avoid">
+-                          <div className="flex justify-between items-center pb-3 border-b border-neutral-200/85 print-header-keep">
++                          <div className="flex justify-between items-center pb-3 border-b border-neutral-200/85 print-header-keep px-4 md:px-0">
+                             <div className="flex items-center gap-2.5 font-sans">
+                               <span className="text-[11px] font-black text-primary uppercase tracking-wider">
+                                 Installatie #{index + 1}
+@@ -1938,7 +1963,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+ 
+                           {/* 3.1 Ventilatie Card */}
+                           {activeCategories.includes('Ventilatie') && (
+-                          <div className="border border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white p-4.5 shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
++                          <div className="border border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white p-3 md:p-4.5 mx-4 md:mx-0 shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
+                             <div className="flex-grow md:w-[72%] print:w-[72%]">
+                               <h3 className="text-xs font-black text-primary mb-3 flex items-center justify-between gap-1.5 w-full uppercase tracking-wider font-sans">
+                                 <span className="flex items-center gap-1.5"><Wind size={14} /> Ventilatie</span>
+@@ -1947,7 +1972,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                   <button type="button" onClick={() => { setCategoryToDelete({ instId: inst.id, cat: 'Ventilatie' }) }} className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Verwijderen"><Trash2 size={13} /></button>
+                                 </div>
+                               </h3>
+-                              <div className="grid grid-cols-2 gap-x-5 gap-y-3 mt-1">
++                              <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-5 gap-y-3 mt-1">
+                                 <div>{renderInstCell('SYSTEM', instDetails.ventTypeToestel || 'Individueel', 'ventTypeToestel', 'select', ['Individueel', 'Gemeenschappelijk/collectief'])}</div>
+                                 <div>{renderInstCell('NUMBER OF IDENTICAL SYSTEMS', instDetails.ventIdentiekeSystemen || '1', 'ventIdentiekeSystemen', 'text')}</div>
+                                 <div>{renderInstCell('BRAND & TYPE', instDetails.ventMerkType || '', 'ventMerkType', 'text')}</div>
+@@ -1959,7 +1984,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+ 
+                                 {['Type A', 'Type B', 'Type C', 'Type D', 'Type E'].includes(instDetails.ventVentilatiesysteem || '') && (
+                                   <>
+-                                    <div className="col-span-2">
++                                    <div className="col-span-1 lg:col-span-2">
+                                       {renderInstCell('DEMAND CONTROL SYSTEM', instDetails.ventDemandControl || '', 'ventDemandControl', 'select',
+                                         ventSysteemType === 'A' ? ['A1 Standaard (toevoer niet luchtdruk gestuurd)', 'A2a Luchtdrukgestuurde toevoer delta p <= 1 Pa', 'A2b Luchtdrukgestuurde toevoer 1 Pa < delta p <= 5 Pa', 'A2c Luchtdrukgestuurde toevoer 5 Pa < delta p <= 10', 'Type onbekend, zelfregelende klep aanwezig, bouwjaar rekenzone', 'Type onbekend, zelfregelende klep aanwezig, geplaatst > 2003'] :
+                                           ventSysteemType === 'B' ? ['B1 Standaard', 'B2 Tijdssturing op installaties, zonder zonering', 'B3 CO2-meting per verblijfsruimte, CO2-sturing op installaties, met zonering'] :
+@@ -2004,7 +2029,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+ 
+                           {/* 3.2 Verwarming Card */}
+                           {activeCategories.includes('Verwarming') && (
+-                          <div className="border border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white p-4.5 shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
++                          <div className="border-0 md:border md:border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white pl-3 pr-1 py-3 md:p-4.5 shadow-none md:shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
+                             <div className="flex-grow md:w-[72%] print:w-[72%]">
+                               <h3 className="text-xs font-black text-primary mb-3 flex items-center justify-between gap-1.5 w-full uppercase tracking-wider font-sans">
+                                 <span className="flex items-center gap-1.5"><Flame size={14} /> Verwarming</span>
+@@ -2013,7 +2038,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                   <button type="button" onClick={() => { setCategoryToDelete({ instId: inst.id, cat: 'Verwarming' }) }} className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Verwijderen"><Trash2 size={13} /></button>
+                                 </div>
+                               </h3>
+-                              <div className="grid grid-cols-2 gap-x-5 gap-y-3 mt-1">
++                              <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-5 gap-y-3 mt-1">
+                                 <div>{renderInstCell('SYSTEM', instDetails.verwarmTypeToestel || 'Individueel', 'verwarmTypeToestel', 'select', ['Individueel', 'Gemeenschappelijk/collectief', 'Warmtelevering derden individueel', 'Warmtelevering derden gemeenschappelijk'])}</div>
+                                 <div>{renderInstCell('NUMBER OF IDENTICAL SYSTEMS', instDetails.verwarmIdentiekeSystemen || '1', 'verwarmIdentiekeSystemen', 'text')}</div>
+                                 <div>{renderInstCell('BRAND & TYPE', instDetails.verwarmMerkType || '', 'verwarmMerkType', 'text')}</div>
+@@ -2052,7 +2077,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+ 
+                           {/* 3.3 Tapwater Card */}
+                           {activeCategories.includes('Tapwater') && (
+-                          <div className="border border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white p-4.5 shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
++                          <div className="border-0 md:border md:border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white pl-3 pr-1 py-3 md:p-4.5 shadow-none md:shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
+                             <div className="flex-grow md:w-[72%] print:w-[72%]">
+                               <h3 className="text-xs font-black text-primary mb-3 flex items-center justify-between gap-1.5 w-full uppercase tracking-wider font-sans">
+                                 <span className="flex items-center gap-1.5"><Droplet size={14} /> Tapwater</span>
+@@ -2061,7 +2086,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                   <button type="button" onClick={() => { setCategoryToDelete({ instId: inst.id, cat: 'Tapwater' }) }} className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Verwijderen"><Trash2 size={13} /></button>
+                                 </div>
+                               </h3>
+-                              <div className="grid grid-cols-2 gap-x-5 gap-y-3 mt-1">
++                              <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-5 gap-y-3 mt-1">
+                                 <div>{renderInstCell('SYSTEM', instDetails.tapTypeInstallatie || 'Individueel', 'tapTypeInstallatie', 'select', ['Individueel', 'Gemeenschappelijk/collectief', 'Externe warmtelevering via een afleverset individueel', 'Externe warmtelevering via een afleverset gemeenschappelijk (centraal)'])}</div>
+                                 <div>{renderInstCell('NUMBER OF IDENTICAL SYSTEMS', instDetails.tapIdentiekeSystemen || '1', 'tapIdentiekeSystemen', 'text')}</div>
+                                 <div>{renderInstCell('BRAND & TYPE', instDetails.tapMerkType || '', 'tapMerkType', 'text')}</div>
+@@ -2091,7 +2116,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+ 
+                           {/* 3.4 Koeling Card */}
+                           {activeCategories.includes('Koeling') && (
+-                          <div className="border border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white p-4.5 shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
++                          <div className="border-0 md:border md:border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white pl-3 pr-1 py-3 md:p-4.5 shadow-none md:shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
+                             <div className="flex-grow md:w-[72%] print:w-[72%]">
+                               <h3 className="text-xs font-black text-primary mb-3 flex items-center justify-between gap-1.5 w-full uppercase tracking-wider font-sans">
+                                 <span className="flex items-center gap-1.5"><Snowflake size={14} /> Koeling</span>
+@@ -2100,7 +2125,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                   <button type="button" onClick={() => { setCategoryToDelete({ instId: inst.id, cat: 'Koeling' }) }} className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Verwijderen"><Trash2 size={13} /></button>
+                                 </div>
+                               </h3>
+-                              <div className="grid grid-cols-2 gap-x-5 gap-y-3 mt-1">
++                              <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-5 gap-y-3 mt-1">
+                                 <div>{renderInstCell('SYSTEM', instDetails.koelTypeToestel || 'Individueel', 'koelTypeToestel', 'select', ['Individueel', 'Ge/collectief', 'Koudelevering derden', 'Koudelevering derden ge'])}</div>
+                                 <div>{renderInstCell('NUMBER OF IDENTICAL SYSTEMS', instDetails.koelIdentiekeSystemen || '1', 'koelIdentiekeSystemen', 'text')}</div>
+                                 <div>{renderInstCell('BRAND & TYPE', instDetails.koelMerkType || '', 'koelMerkType', 'text')}</div>
+@@ -2123,7 +2148,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+ 
+                           {/* 3.5 Zonne-panelen Card */}
+                           {activeCategories.includes('Zonne-panelen') && (
+-                          <div className="border border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white p-4.5 shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
++                          <div className="border-0 md:border md:border-outline-variant/10 border-l-4 border-l-primary rounded-2xl bg-white pl-3 pr-1 py-3 md:p-4.5 shadow-none md:shadow-2xs flex flex-col md:flex-row print:flex-row gap-5 print-card">
+                             <div className="flex-grow md:w-[72%] print:w-[72%]">
+                               <h3 className="text-xs font-black text-primary mb-3 flex items-center justify-between gap-1.5 w-full uppercase tracking-wider font-sans">
+                                 <span className="flex items-center gap-1.5"><Sun size={14} /> Zonne-panelen</span>
+@@ -2132,7 +2157,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                   <button type="button" onClick={() => { setCategoryToDelete({ instId: inst.id, cat: 'Zonne-panelen' }) }} className="bg-red-50 hover:bg-red-500 text-red-500 hover:text-white rounded-full p-1.5 transition cursor-pointer flex items-center justify-center print:hidden shadow-xs" title="Verwijderen"><Trash2 size={13} /></button>
+                                 </div>
+                               </h3>
+-                              <div className="grid grid-cols-2 gap-x-5 gap-y-3 mt-1">
++                              <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-5 gap-y-3 mt-1">
+                                 <div>{renderInstCell('SYSTEM', instDetails.zonTypeToestel || 'Individueel', 'zonTypeToestel', 'select', ['Individueel', 'Gemeenschappelijk/collectief'])}</div>
+                                 <div>{renderInstCell('NUMBER OF IDENTICAL SYSTEMS', instDetails.zonIdentiekeSystemen || '1', 'zonIdentiekeSystemen', 'text')}</div>
+                                 <div>{renderInstCell('BRAND & TYPE', instDetails.zonMerkType || '', 'zonMerkType', 'text')}</div>
+@@ -2141,7 +2166,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                 <div>{renderInstCell('COUNT / AANTAL', instDetails.zonAantal || '', 'zonAantal', 'text')}</div>
+                                 <div>{renderInstCell('ORIENTATION / ORIENTATIE', instDetails.zonOrientatie || 'Zuid', 'zonOrientatie', 'select', ['Zuid', 'Zuid-West', 'West', 'Oost', 'Noord'])}</div>
+                                 <div>{renderInstCell('TILT ANGLE / HELLINGSHOEK', instDetails.zonHellingshook || '', 'zonHellingshook', 'text')}</div>
+-                                <div className="col-span-2">{renderInstCell('SHADING / BOUWINTEGRATIE', instDetails.zonBouwintegratie || 'Onbekend', 'zonBouwintegratie', 'select', ['Niet geventileerd: zonder luchtspouw', 'Matig geventileerd: met luchtspouw', 'Sterk geventileerd: open draagconstructie', 'Op dakbedekking', 'Onbekend'])}</div>
++                                <div className="col-span-1 lg:col-span-2">{renderInstCell('SHADING / BOUWINTEGRATIE', instDetails.zonBouwintegratie || 'Onbekend', 'zonBouwintegratie', 'select', ['Niet geventileerd: zonder luchtspouw', 'Matig geventileerd: met luchtspouw', 'Sterk geventileerd: open draagconstructie', 'Op dakbedekking', 'Onbekend'])}</div>
+                               </div>
+                             </div>
+ 
+@@ -2153,7 +2178,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                         </div>
+ 
+                         {/* Action Buttons */}
+-                        <div className="mt-8 flex flex-wrap items-center justify-start gap-4 no-print border-t border-neutral-200/60 pt-6 print:hidden">
++                        <div className="mt-8 flex flex-wrap items-center justify-start gap-4 no-print border-t border-neutral-200/60 pt-6 print:hidden px-4 md:px-0">
+                           {(() => {
+                             const availableCategoriesList = [
+                               { id: 'Ventilatie', label: 'Ventilatie' },
+@@ -2173,7 +2198,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                 >
+                                   <Plus size={14} className="stroke-[3]" /> Add System
+                                 </button>
+-                                <div className="absolute left-0 bottom-full mb-2 w-48 bg-white rounded-xl shadow-lg border border-outline-variant/10 overflow-hidden opacity-0 invisible group-hover/addmenu:opacity-100 group-hover/addmenu:visible group-focus-within/addmenu:opacity-100 group-focus-within/addmenu:visible transition-all z-[100]">
++                                <div className="absolute left-0 bottom-full mb-2 w-48 bg-white rounded-xl shadow-lg border-0 md:border md:border-outline-variant/10 overflow-hidden opacity-0 invisible group-hover/addmenu:opacity-100 group-hover/addmenu:visible group-focus-within/addmenu:opacity-100 group-focus-within/addmenu:visible transition-all z-[100]">
+                                   {availableCategoriesList.map((cat) => (
+                                     <button
+                                       key={cat.id}
+@@ -2297,7 +2322,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                               const valueLabel = isWindowOrDoor ? 'U-waarde' : 'Rc-waarde';
+                               const displayVal = isWindowOrDoor ? (item.uWaarde || item.uGren || '-') : (item.rc || '-');
+                               const cFlag = fieldFlags[`constructie_row_${item.id}`];
+-                              let cBorderStyle = 'border border-outline-variant/10 bg-white';
++                              let cBorderStyle = 'border-0 md:border md:border-outline-variant/10 bg-white';
+                               if (cFlag === 'red') {
+                                 cBorderStyle = '!border-2 !border-red-500 !bg-red-50/10 ring-2 ring-red-100';
+                               } else if (cFlag === 'yellow') {
+@@ -2309,7 +2334,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                               return (
+                                 <div key={item.id} className="flex flex-col md:flex-row print:flex-row gap-6 w-full items-start">
+                                   <div
+-                                    className={`rounded-2xl p-4 w-full md:w-[300px] print:w-[300px] shrink-0 shadow-2xs flex flex-col justify-between hover:shadow-xs transition duration-200 print-card break-inside-avoid ${cBorderStyle}`}
++                                    className={`rounded-2xl p-4 w-full md:w-[300px] print:w-[300px] shrink-0 shadow-none md:shadow-2xs flex flex-col justify-between hover:shadow-xs transition duration-200 print-card break-inside-avoid ${cBorderStyle}`}
+                                   >
+                                   <div>
+                                     <div className="flex justify-between items-start mb-2 gap-2">
+@@ -2802,7 +2827,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                               };
+ 
+                               const bFlag = fieldFlags[`bouwkundig_${originalIdx}`];
+-                              let bBorderStyle = 'border border-outline-variant/10 bg-white';
++                              let bBorderStyle = 'border-0 md:border md:border-outline-variant/10 bg-white';
+                               if (bFlag === 'red') {
+                                 bBorderStyle = '!border-2 !border-red-500 !bg-red-50/10 ring-2 ring-red-100';
+                               } else if (bFlag === 'yellow') {
+@@ -2814,7 +2839,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                               return (
+                                 <div key={item.id || item.naam || index} className="flex flex-col gap-4 mb-8">
+                                   <div className="flex flex-col md:flex-row print:flex-row gap-6 w-full items-start">
+-                                  <div className={`rounded-2xl p-4 w-full md:w-[300px] print:w-[300px] shrink-0 shadow-2xs flex flex-col ${bBorderStyle}`}>
++                                  <div className={`rounded-2xl p-4 w-full md:w-[300px] print:w-[300px] shrink-0 shadow-none md:shadow-2xs flex flex-col ${bBorderStyle}`}>
+                                     <div className="flex justify-between items-start mb-3 gap-2">
+                                     <div className="flex items-start gap-1 min-w-0 flex-1">
+                                       <span
+@@ -2860,7 +2885,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                         </div>
+                                     </div>
+                                     </div>
+-                                    <div className="grid grid-cols-2 gap-x-4 gap-y-4 text-xs font-bold flex-1">
++                                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-4 gap-y-4 text-xs font-bold flex-1">
+                                         <div className="w-full flex flex-col">
+                                           <div className="flex items-center gap-1.5 mb-1.5 justify-between">
+                                             <label className="text-[9px] font-black text-on-surface-variant/40 tracking-wider block uppercase font-sans">Constructie</label>
+@@ -2927,9 +2952,9 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                         )}
+ 
+                                         {item.type !== 'Vloer' && (
+-                                          <div className="col-span-2 mt-1">
++                                          <div className="col-span-1 lg:col-span-2 mt-1">
+                                             <label className="text-[9px] font-black text-on-surface-variant/40 tracking-wider block uppercase font-sans mb-1.5">Kozijn Koppelingen (Frame & Glass)</label>
+-                                            <div className="border border-outline-variant/10 rounded-xl p-2 bg-gray-50 max-h-32 overflow-y-auto space-y-1">
++                                            <div className="border-0 md:border md:border-outline-variant/10 rounded-xl p-2 bg-gray-50 max-h-32 overflow-y-auto space-y-1">
+                                               {(!data.kozijnen || data.kozijnen.length === 0) ? (
+                                                 <span className="text-[9px] text-on-surface-variant/40 italic block text-center py-1">Geen kozijnen beschikbaar.</span>
+                                               ) : (
+@@ -3090,7 +3115,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                       </button>
+                                     </div>
+                                     {itemKozijnen.length > 0 && (
+-                                      <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-4">
++                                      <div className="grid grid-cols-1 lg:grid-cols-2 print:grid-cols-2 gap-4">
+                                         {itemKozijnen.map((k: any, kIdx: number) => {
+                                           const kImgKey = `kozijn_${k.id}`;
+                                           const allKPhotos = [...(k.photos || []), ...(k.photoUrl ? [k.photoUrl] : [])].filter((p: string, i: number, arr: string[]) => arr.indexOf(p) === i);
+@@ -3170,7 +3195,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                           };
+ 
+                                           const kFlag = fieldFlags[`library_${k.id}`];
+-                                          let kBorderStyle = 'border border-outline-variant/10 bg-white';
++                                          let kBorderStyle = 'border-0 md:border md:border-outline-variant/10 bg-white';
+                                           if (kFlag === 'red') {
+                                             kBorderStyle = '!border-2 !border-red-500 !bg-red-50/10 ring-2 ring-red-100';
+                                           } else if (kFlag === 'yellow') {
+@@ -3180,7 +3205,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                           }
+ 
+                                           return (
+-                                            <div key={k.id} className={`rounded-2xl p-4 shadow-2xs flex justify-between gap-4 relative group break-inside-avoid ${kBorderStyle}`}>
++                                            <div key={k.id} className={`rounded-2xl p-4 shadow-none md:shadow-2xs flex justify-between gap-4 relative group break-inside-avoid ${kBorderStyle}`}>
+                                               <div className="flex-1 flex flex-col">
+                                                 <div className="flex justify-between items-start pb-2 border-b border-outline-variant/10 mb-4">
+                                                   <div className="flex items-start gap-1 min-w-0 flex-1">
+@@ -3228,7 +3253,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                                   </div>
+                                                 </div>
+ 
+-                                                <div className="grid grid-cols-2 gap-x-4 gap-y-4 text-xs font-bold flex-1">
++                                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-4 gap-y-4 text-xs font-bold flex-1">
+                                                   <div>{renderKozijnCell('Naam', k.naam || k.id || '-', 'naam')}</div>
+                                                   <div>
+                                                     {renderKozijnCell('Locatie', k.gevel || '-', 'gevel', 'readonly')}
+@@ -3284,7 +3309,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                                                           setPhotoSelectorModal({ isOpen: true, slotKey: currentImgKey, categoryName: 'Kozijnen', title: k.naam || 'Kozijn', existingPhotoUrl: kImgUrl, itemContext });
+                                                         }
+                                                       }}
+-                                                      className={`group relative rounded-2xl overflow-hidden flex items-center justify-center text-center transition w-full h-full min-h-[140px] print:min-h-[140px] print:h-full cursor-pointer ${hasKPhoto ? 'border border-outline-variant/15 bg-neutral-50 shadow-2xs hover:shadow-xs hover:border-primary/50 print:border print:bg-neutral-50' : 'border border-dashed border-outline-variant/30 bg-transparent hover:bg-neutral-50/50 print:hidden'}`}
++                                                      className={`group relative rounded-2xl overflow-hidden flex items-center justify-center text-center transition w-full h-full min-h-[140px] print:min-h-[140px] print:h-full cursor-pointer ${hasKPhoto ? 'border border-outline-variant/15 bg-neutral-50 shadow-none md:shadow-2xs hover:shadow-xs hover:border-primary/50 print:border print:bg-neutral-50' : 'border border-dashed border-outline-variant/30 bg-transparent hover:bg-neutral-50/50 print:hidden'}`}
+                                                     >
+                                                       {hasKPhoto ? (
+                                                         <>
+@@ -3380,7 +3405,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+       </div>
+       {photoSelectorModal?.isOpen && (
+         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[9999] p-4 no-print">
+-          <div className="bg-white rounded-3xl max-w-md w-full max-h-[85vh] overflow-hidden flex flex-col shadow-2xl border border-outline-variant/10 animate-in fade-in zoom-in-95 duration-150">
++          <div className="bg-white rounded-3xl max-w-md w-full max-h-[85vh] overflow-hidden flex flex-col shadow-2xl border-0 md:border md:border-outline-variant/10 animate-in fade-in zoom-in-95 duration-150">
+             <div className="flex justify-between items-center px-6 py-4.5 border-b border-outline-variant/10">
+               <h3 className="text-sm font-black text-[#191c1d] uppercase tracking-wider font-sans">
+                 MEDIA BIBLIOTHEEK ({(photoSelectorModal.categoryName || photoSelectorModal.title || '').toUpperCase()})
+@@ -3486,7 +3511,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+                   <>
+                     {imageFiles.length === 0 ? (
+                       <div className="flex flex-col items-center justify-center text-center p-8 bg-neutral-50 rounded-2xl border border-dashed border-outline-variant/15">
+-                        <div className="w-16 h-16 rounded-2xl bg-white border border-outline-variant/10 flex items-center justify-center shadow-xs mb-3">
++                        <div className="w-16 h-16 rounded-2xl bg-white border-0 md:border md:border-outline-variant/10 flex items-center justify-center shadow-xs mb-3">
+                           <ImageIcon size={24} className="text-on-surface-variant/40" />
+                         </div>
+                         <p className="text-xs font-bold">{t('structural.noPhotosUploaded', { name: categoryName })}</p>
+@@ -3801,8 +3826,7 @@ const InvoersheetView: React.FC<InvoersheetViewProps> = ({ data, onChange, onVie
+       {showInstallatieModal && createPortal(
+         <div className="fixed inset-0 z-[4000] flex items-center justify-center bg-black/40 font-sans" onClick={() => setShowInstallatieModal(false)}>
+           <div
+-            className="bg-white shadow-2xl overflow-y-auto rounded-2xl"
+-            style={{ width: '70%', maxHeight: '90vh' }}
++            className="bg-white shadow-2xl overflow-y-auto rounded-2xl w-[95%] md:w-[70%] max-h-[90vh]"
+             onClick={(e) => e.stopPropagation()}
+           >
+             <div className="sticky top-0 z-10 bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between rounded-t-2xl">
+diff --git a/src/pages/inspector/InspectorPortal.tsx b/src/pages/inspector/InspectorPortal.tsx
+index 6c88687..077b298 100644
+--- a/src/pages/inspector/InspectorPortal.tsx
++++ b/src/pages/inspector/InspectorPortal.tsx
+@@ -416,6 +416,7 @@ export const InspectorPortal: React.FC<InspectorPortalProps> = ({ onLogout, user
+ 
+   const [userProfile, setUserProfile] = useState<User | null>(null);
+   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
++  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+ 
+   // Load profile locally
+   useEffect(() => {
+@@ -710,18 +711,32 @@ export const InspectorPortal: React.FC<InspectorPortalProps> = ({ onLogout, user
+ 
+   return (
+     <div className="flex h-screen overflow-hidden bg-background relative font-sans text-on-background">
+-      <BackOfficeSidebar 
+-        currentView={currentView} 
+-        onViewChange={setCurrentView} 
+-        onLogout={onLogout}
+-        userName={userProfile?.full_name || userName}
+-        items={inspectorNavItems}
+-        subtitle="Inspector"
+-      />
++      {/* Mobile Sidebar Overlay */}
++      {isMobileMenuOpen && (
++        <div 
++          className="fixed inset-0 bg-black/50 z-20 md:hidden" 
++          onClick={() => setIsMobileMenuOpen(false)}
++        />
++      )}
++      
++      <div className={`${isMobileMenuOpen ? 'fixed inset-y-0 left-0 z-30 flex' : 'hidden md:flex'} h-full transition-transform duration-300`}>
++        <BackOfficeSidebar 
++          currentView={currentView} 
++          onViewChange={(view) => {
++            setCurrentView(view);
++            setIsMobileMenuOpen(false);
++          }} 
++          onLogout={onLogout}
++          userName={userProfile?.full_name || userName}
++          items={inspectorNavItems}
++          subtitle="Inspector"
++        />
++      </div>
+       
+       <div className="flex-1 flex flex-col h-full overflow-hidden">
+         <TopBar
+-          showMenu={false}
++          showMenu={true}
++          onMenuClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+           showUserMenu={true}
+           userName={userProfile?.full_name || userName}
+           profilePhoto={userProfile?.profile_picture}
+@@ -735,9 +750,9 @@ export const InspectorPortal: React.FC<InspectorPortalProps> = ({ onLogout, user
+               </span>
+             ) : currentView !== 'inventory' ? (
+               <div className="flex items-center gap-3">
+-                <div className="flex items-center gap-2">
+-                  <span className="text-xs font-bold text-slate-400 uppercase tracking-widest font-display">Project:</span>
+-                  <span className="text-xs font-black text-slate-800 bg-slate-100 px-3 py-1.5 rounded-xl shadow-xs">
++                  <div className="flex items-center gap-2 min-w-0">
++                    <span className="hidden sm:inline text-xs font-bold text-slate-400 uppercase tracking-widest font-display shrink-0">Project:</span>
++                    <span className="text-[10px] sm:text-xs font-black text-slate-800 bg-slate-100 px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl shadow-xs truncate max-w-[140px] sm:max-w-xs">
+                     #INS-2024-001 | {data.algemeen.woning.adres || 'Hoofdstraat 123'}, {data.algemeen.woning.plaats || 'Amsterdam'}
+                   </span>
+                 </div>

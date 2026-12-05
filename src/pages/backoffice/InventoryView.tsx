@@ -66,6 +66,26 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
       alert('Failed to approve request: ' + e);
     }
   };
+
+  const handleRejectRequest = async (req: any) => {
+    try {
+      await apiRequest(`/api/audits/${req.auditId}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          client: {
+            profile_change_request: null
+          }
+        })
+      });
+      window.location.reload();
+    } catch (e) {
+      alert('Failed to reject request: ' + e);
+    }
+  };
+
   const [audits, setAudits] = useState<AuditItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [assignedInspectors, setAssignedInspectors] = useState<Record<string, string>>({});
@@ -163,15 +183,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
 
             clientsData = auditsData.map((audit: any) => {
               const bd = audit.building_details || {};
+              const bdOwner = audit.building_details_owner || {};
               const client = audit.client || {};
-              const fullAddress = bd.adres || client.address || 'Geen adres';
-              const city = bd.plaats || client.woonplaats || 'Onbekend';
+              const fullAddress = bd.adres || bdOwner.adres || client.address || 'Geen adres';
+              const city = bd.plaats || bdOwner.plaats || client.woonplaats || client.city || 'Onbekend';
               
               return {
                 id: audit.id,
-                fullName: client.full_name || 'Naamloos',
+                fullName: client.full_name || client.name || 'Naamloos',
                 email: client.email || '',
-                phoneNumber: client.phone || '',
+                phoneNumber: client.phone || client.phone_number || '',
                 address: fullAddress,
                 inspectorName: audit.inspector?.full_name || undefined,
                 createdAt: audit.created_at ? new Date(audit.created_at).getTime() : Date.now(),
@@ -313,11 +334,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
         </motion.div>
 
         {/* Pending Change Requests Notification Banner */}
-        {pendingRequests.length > 0 && (
+        {!isInspector && pendingRequests.length > 0 && (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
              <div className="flex items-center gap-2 text-amber-800 font-bold text-sm">
                 <AlertTriangle size={18} />
-                <span>Er zijn openstaande profielwijzigingsverzoeken:</span>
+                <span>{tr('inventory.pendingChangeRequests', 'Er zijn openstaande profielwijzigingsverzoeken:')}</span>
              </div>
              <div className="space-y-2">
                 {pendingRequests.map(req => (
@@ -326,12 +347,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
                          <p className="font-bold text-gray-800">{req.clientName}</p>
                          <p className="text-gray-500">{req.oldAddress} → <span className="font-semibold text-primary">{req.newAddress}</span></p>
                       </div>
-                      <button 
-                         onClick={() => handleApproveRequest(req)}
-                         className="px-3 py-1.5 bg-primary text-white font-bold rounded-lg hover:bg-primary/90 transition-all cursor-pointer"
-                      >
-                         Goedkeuren
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button 
+                           onClick={() => handleRejectRequest(req)}
+                           className="px-3 py-1.5 bg-white border border-red-200 text-red-600 font-bold rounded-lg hover:bg-red-50 transition-all cursor-pointer"
+                        >
+                           {tr('inventory.reject', 'Weigeren')}
+                        </button>
+                        <button 
+                           onClick={() => handleApproveRequest(req)}
+                           className="px-3 py-1.5 bg-primary text-white font-bold rounded-lg hover:bg-primary/90 transition-all cursor-pointer"
+                        >
+                           {tr('inventory.approve', 'Goedkeuren')}
+                        </button>
+                      </div>
                    </div>
                 ))}
              </div>
@@ -627,7 +656,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.1 + index * 0.05 }}
-                className="w-full bg-white border border-outline-variant/10 rounded-2xl p-5 hover:border-primary/20 hover:shadow-md transition-all flex items-center justify-between group shadow-sm"
+                onClick={() => {
+                  const chosenInspector = assignedInspectors[audit.id] || audit.inspectorName;
+                  if (chosenInspector) {
+                    try {
+                      const clientId = audit.id;
+                      const inspectorFlagsKey = `inspector_flags_${clientId}`;
+                      const existing = JSON.parse(localStorage.getItem(inspectorFlagsKey) || '{}');
+                      existing.adviseur = chosenInspector;
+                      localStorage.setItem(inspectorFlagsKey, JSON.stringify(existing));
+                    } catch (e) { }
+                  }
+                  onStartAudit(audit.rawRecord);
+                }}
+                className="w-full bg-white border border-outline-variant/10 rounded-2xl p-5 hover:border-primary/20 hover:shadow-md transition-all flex flex-col md:flex-row md:items-center justify-between gap-4 group shadow-sm cursor-pointer"
               >
                 <div className="flex items-center gap-4">
                   {/* Decorative Icon */}
@@ -656,12 +698,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 shrink-0 flex-wrap sm:flex-nowrap">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0 w-full md:w-auto">
                   {/* Assign Inspector Selector Dropdown */}
                   {!isInspector && (
-                    <div className="flex flex-col min-w-[170px]">
+                    <div onClick={(e) => e.stopPropagation()} className="flex flex-col flex-1 sm:flex-none sm:min-w-[170px]">
                       <label className="text-[9px] font-black uppercase text-on-surface-variant/40 tracking-wider mb-1">
-                        {tr('inventory.assignInspector', 'Toegewezen Inspecteur')}
+                        {tr('inventory.assignedInspector', 'TOEGEWEZEN INSPECTEUR')}
                       </label>
                       <div className="relative">
                         <select
@@ -683,7 +725,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
                           }}
                           className="w-full bg-white border border-outline-variant/20 hover:border-primary/40 rounded-xl px-3 py-2 text-xs font-bold text-on-background focus:outline-none focus:ring-2 focus:ring-primary cursor-pointer shadow-2xs appearance-none pr-8 transition-colors"
                         >
-                          <option value="">-- Selecteer Inspecteur --</option>
+                          <option value="">{tr('inventory.selectInspector', '-- Selecteer Inspecteur --')}</option>
                           {inspectors.map((insp) => (
                               <option key={insp.id} value={insp.id}>
                                 {insp.name}
@@ -711,7 +753,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartAudit, user
                       }
                       onStartAudit(audit.rawRecord);
                     }}
-                    className="px-5 py-2.5 bg-primary hover:bg-primary-dark text-white text-xs font-black rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-sm uppercase tracking-wider shrink-0 active:scale-[0.98] self-end sm:self-auto"
+                    className="px-5 py-2.5 bg-primary hover:bg-primary-dark text-white text-xs font-black rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm uppercase tracking-wider active:scale-[0.98] w-full sm:w-auto"
                   >
                     <span>{t('inventory.startAudit')}</span>
                   </button>

@@ -6,8 +6,8 @@ import {
  } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { AppSelectWithOptions } from '../../components/common/AppSelect';
-import { apiRequest } from '../../services/api';
-import { getPhotoDisplayUrl } from '../../utils/photoApiSync';
+import { apiRequest, getAuthToken } from '../../services/api';
+import { getPhotoDisplayUrl, uploadPhotoToAPI } from '../../utils/photoApiSync';
 
 const ModalSelect: React.FC<any> = ({ className, ...props }) => {
   return (
@@ -21,7 +21,7 @@ const ModalSelect: React.FC<any> = ({ className, ...props }) => {
 
 interface WoningDossierViewProps {
   data: InspectionData;
-  onChange: (path: string, value: string) => void;
+  onChange: (path: string, value: any) => void;
   onConstructieChange?: (constructies: any[]) => void;
 }
 
@@ -72,11 +72,18 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
 
   useEffect(() => {
     setApiFiles({
-      owner: data.building_details_owner?.has_floor_plans === 'Ja',
-      inspector: data.building_details_inspector?.has_floor_plans === 'Ja',
-      backoffice: data.building_details_backoffice?.has_floor_plans === 'Ja'
+      owner: (data as any)?.building_details_owner?.has_floor_plans === 'Ja' || !!(data as any)?.building_details_owner?.floor_plan_filename,
+      inspector: (data as any)?.building_details_inspector?.has_floor_plans === 'Ja' || !!(data as any)?.building_details_inspector?.floor_plan_filename,
+      backoffice: (data as any)?.building_details_backoffice?.has_floor_plans === 'Ja' || !!(data as any)?.building_details_backoffice?.floor_plan_filename
     });
-  }, [data.building_details_owner, data.building_details_inspector, data.building_details_backoffice]);
+  }, [
+    (data as any)?.building_details_owner?.has_floor_plans,
+    (data as any)?.building_details_owner?.floor_plan_filename,
+    (data as any)?.building_details_inspector?.has_floor_plans,
+    (data as any)?.building_details_inspector?.floor_plan_filename,
+    (data as any)?.building_details_backoffice?.has_floor_plans,
+    (data as any)?.building_details_backoffice?.floor_plan_filename
+  ]);
 
   const handleApiFileUpload = async (level: string, file: File) => {
     const formData = new FormData();
@@ -87,6 +94,10 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
         body: formData
       });
       setApiFiles(prev => ({ ...prev, [level]: true }));
+      if (onChange) {
+        onChange(`building_details_${level}.has_floor_plans`, 'Ja');
+        onChange(`building_details_${level}.floor_plan_filename`, file.name);
+      }
       alert('Tekening succesvol geüpload!');
     } catch (e: any) {
       console.error(e);
@@ -100,6 +111,10 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
         method: 'DELETE'
       });
       setApiFiles(prev => ({ ...prev, [level]: false }));
+      if (onChange) {
+        onChange(`building_details_${level}.has_floor_plans`, 'Nee');
+        onChange(`building_details_${level}.floor_plan_filename`, '');
+      }
       alert('Tekening succesvol verwijderd!');
     } catch (e: any) {
       console.error(e);
@@ -108,27 +123,48 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
   };
 
   const handleDownloadFile = async (level: string, defaultFilename: string) => {
+    let newWindow: Window | null = null;
     try {
-      const token = localStorage.getItem('mass_epa_token');
+      newWindow = window.open('about:blank', '_blank');
+    } catch (e) {
+      newWindow = null;
+    }
+
+    try {
+      const token = getAuthToken();
+      const authRole = localStorage.getItem('auth_role') || 'BACKOFFICE';
       const host = window.location.hostname ? `${window.location.protocol}//${window.location.hostname}:8000` : 'http://localhost:8000';
+      const headers: Record<string, string> = {
+        'X-Active-Role': authRole
+      };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+
       const response = await fetch(`${host}/api/audits/${data.id}/building-details/${level}/file`, {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
+        headers
       });
-      if (!response.ok) throw new Error('Download failed');
+      if (!response.ok) {
+        if (newWindow) newWindow.close();
+        throw new Error(`Bestand ophalen mislukt (${response.status}: ${response.statusText})`);
+      }
       const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = defaultFilename;
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
-    } catch (err) {
+      if (newWindow) {
+        newWindow.location.href = url;
+      } else {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = defaultFilename;
+        document.body.appendChild(a);
+        a.click();
+        window.URL.revokeObjectURL(url);
+        document.body.removeChild(a);
+      }
+    } catch (err: any) {
+      if (newWindow) newWindow.close();
       console.error(err);
-      alert('Bestand downloaden mislukt.');
+      alert(`Bestand openen mislukt: ${err.message || 'Onbekende fout'}`);
     }
   };
 
@@ -165,7 +201,7 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
       try {
         if (data && data.id && !data.id.startsWith('cli_')) {
           const res = await apiRequest(`/api/audits/${data.id}/photos`, { method: 'GET' });
-          if (Array.isArray(res) && res.length > 0) {
+          if (Array.isArray(res)) {
             setPhotosList(res);
             return;
           }
@@ -568,26 +604,40 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
                                 id={`file-indirect-${item.id}`} 
                                 className="hidden" 
                                 accept="image/*"
-                                onChange={(e) => {
+                                onChange={async (e) => {
                                   const file = e.target.files?.[0];
-                                  if (file && onConstructieChange) {
-                                    const reader = new FileReader();
-                                    reader.onload = (re) => {
-                                      const dataUrl = re.target?.result as string;
+                                  if (!file) return;
+                                  try {
+                                    const uploadedUrl = await uploadPhotoToAPI(file, 'constructie', `[${item.type}] ${item.naam}`, undefined, undefined, data.id);
+                                    if (onConstructieChange) {
                                       const updated = (data.constructies || []).map(r => {
                                         if (r.id === item.id) {
                                           return {
                                             ...r,
-                                            photoUrl: dataUrl,
+                                            photoUrl: uploadedUrl,
                                             photoTag: `[${r.type}] ${r.naam}`
                                           };
                                         }
                                         return r;
                                       });
                                       onConstructieChange(updated);
-                                      e.target.value = '';
-                                    };
-                                    reader.readAsDataURL(file);
+                                    }
+                                    setPhotosList(prev => [
+                                      {
+                                        id: `p_${Date.now()}`,
+                                        audit_id: data.id,
+                                        file_url: uploadedUrl,
+                                        scope: 'constructie',
+                                        category: `[${item.type}] ${item.naam}`,
+                                        created_at: new Date().toISOString()
+                                      },
+                                      ...prev
+                                    ]);
+                                    e.target.value = '';
+                                    alert(`Foto succesvol geüpload voor ${item.naam}!`);
+                                  } catch (err: any) {
+                                    console.error('Failed to upload element photo:', err);
+                                    alert(`Uploaden mislukt: ${err.message}`);
                                   }
                                 }}
                               />
@@ -697,7 +747,9 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
                               {isFileUploaded ? (
                                 <div className="mt-3.5 flex items-center gap-2 text-[10px] text-green-700 font-bold bg-green-50 px-2 py-0.5 rounded-md w-fit border border-green-150">
                                   <CheckCircle2 size={12} />
-                                  <span>Gevonden op server</span>
+                                  <span>
+                                    Gevonden op server{((data as any)?.[`building_details_${item.id}`]?.floor_plan_filename) ? `: ${(data as any)[`building_details_${item.id}`].floor_plan_filename}` : ''}
+                                  </span>
                                 </div>
                               ) : (
                                 <div className="mt-3.5 flex items-center gap-2 text-[10px] text-orange-700 font-bold bg-orange-50 px-2 py-0.5 rounded-md w-fit border border-orange-150">

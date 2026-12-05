@@ -12,6 +12,8 @@ const LocalSelect: React.FC<any> = (props) => {
   return <AppSelectWithOptions {...props} placeholder={undefined} />;
 };
 
+const stripMm = (val: string | undefined) => (val || '').replace(/\s*mm$/i, '').trim();
+
 export const getCalculatedUValue = (row: ConstructionRow) => {
   if (row.type === 'Deur') {
     if (row.glas?.includes('super')) return '1.00';
@@ -68,7 +70,6 @@ export const ConstructieEditModal: React.FC<ConstructieEditModalProps> = ({
 }) => {
   const { t } = useLanguage();
   const [editingRow, setEditingRow] = useState<ConstructionRow | null>(null);
-  const stripMm = (val: string | undefined) => (val || '').replace(/\s*mm$/i, '').trim();
 
   const updateField = (updates: Partial<ConstructionRow>) => {
     if (!editingRow) return;
@@ -374,10 +375,12 @@ export const ConstructieEditModal: React.FC<ConstructieEditModalProps> = ({
 
           <div>
             {(() => {
+              const dbPhotos = data?.photos?.filter(p => p.scope === 'structural' && String(p.constructie_id) === String(editingRow.id)).map(p => p.file_url || p.url) || [];
               const allPhotos = [
+                ...dbPhotos,
                 ...(editingRow.photos || []),
                 ...(editingRow.photoUrl ? [editingRow.photoUrl] : [])
-              ].filter((p, i, arr) => arr.indexOf(p) === i);
+              ].filter((p, i, arr) => p && arr.indexOf(p) === i);
 
               return (
                 <div className="w-full space-y-2">

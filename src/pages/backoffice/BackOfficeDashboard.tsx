@@ -119,7 +119,15 @@ export const BackOfficeDashboard: React.FC<BackOfficeDashboardProps> = ({ data, 
       avr: getTranslation('general.avr', 'AVR', 'AVR'),
       fullName: getTranslation('general.fullName', 'Contactpersoon', 'Full name'),
       phoneNumber: getTranslation('general.phoneNumber', 'Telefoonnummer', 'Phone number'),
-      contactAddress: getTranslation('general.contactAddress', 'Contactadres', 'Contact address')
+      contactAddress: getTranslation('general.contactAddress', 'Contactadres', 'Contact address'),
+      'gbot-0': getTranslation('general.gbot1', 'GBO-T_1', 'GBO-T 1'),
+      'gbot-1': getTranslation('general.gbot2', 'GBO-T_2', 'GBO-T 2'),
+      'gbot-2': getTranslation('general.gbot3', 'GBO-T_3', 'GBO-T 3'),
+      aantal: getTranslation('general.aantal', 'Aantal', 'Count'),
+      technischComplex: getTranslation('general.technischComplex', 'Complex', 'Complex'),
+      financieelComplex: getTranslation('general.financieelComplex', 'Financieel complex', 'Financial complex'),
+      floorConstructieType: getTranslation('general.floorConstructieType', 'Vloer constructietype', 'Floor construction type'),
+      wallConstructieType: getTranslation('general.wallConstructieType', 'Wand constructietype', 'Wall construction type')
     };
 
     const getInstallLabel = (key: string): string => {
@@ -378,7 +386,7 @@ export const BackOfficeDashboard: React.FC<BackOfficeDashboardProps> = ({ data, 
         const keyPart = item.id.replace('installatie-', '');
         if (keyPart.includes('_')) {
           const instId = keyPart.split('_')[0];
-          localStorage.setItem('installatie_active_id', instId);
+          localStorage.setItem('installatie_active_id_current', instId);
         }
       } else if (item.viewTarget === 'constructie') {
         localStorage.setItem('constructie_active_tab', item.subTabTarget);
@@ -592,7 +600,7 @@ export const BackOfficeDashboard: React.FC<BackOfficeDashboardProps> = ({ data, 
                   />
                 </div>
               </div>
-              <div className="cursor-pointer hover:opacity-90" onClick={() => onViewChange('installatie')}>
+              <div className="cursor-pointer hover:opacity-90" onClick={() => onViewChange('algemeen')}>
                 <div className="flex justify-between text-[10px] font-bold text-on-surface-variant/50 mb-1.5 uppercase tracking-wide">
                   <span>{t('dashboard.technicalSpecs') || 'Technische specificaties'}</span>
                   <span>45%</span>

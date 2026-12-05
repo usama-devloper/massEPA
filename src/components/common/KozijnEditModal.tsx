@@ -272,9 +272,9 @@ export const KozijnEditModal: React.FC<KozijnEditModalProps> = ({
           <div>
             <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('structural.flagStatus') || 'FLAG / STATUS'}</label>
             <AppFlagPicker
-              value={editingRow.flag}
+              value={editingRow.field_flags || (editingRow as any).flag}
               onChange={(val) => {
-                updateField({ flag: val || undefined  });
+                updateField({ field_flags: val || undefined, flag: val || undefined } as any);
                 if (flagKey && onFlagChange) {
                   onFlagChange(flagKey, val || null);
                 }

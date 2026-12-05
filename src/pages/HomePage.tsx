@@ -4,6 +4,7 @@ import { TopBar } from '../components/common/TopBar';
 import { AppSidebar } from '../components/common/AppSidebar';
 import { MobileSidebar } from '../components/common/MobileSidebar';
 import { BackToTop } from '../components/common/BackToTop';
+import { HybridStreetView } from '../components/common/HybridStreetView';
 import { Step, UserRole, type FormData } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { loadAlgemeenFromStorage } from '../storage/algemeenData';
@@ -160,36 +161,58 @@ export function HomePage({
           )}
 
           {/* Map — fits within container margins with rounded corners to prevent horizontal scrollbar */}
-          <div className="relative mt-4 overflow-hidden rounded-2xl border border-outline-variant/15 bg-white shadow-sm">
-            {mapLoading ? (
-              <div className="flex h-[240px] items-center justify-center bg-surface-container-low md:h-[280px]">
-                <p className="text-sm font-medium text-on-surface-variant">
-                  {t('home.mapLoading')}
-                </p>
-              </div>
-            ) : propertyMap?.embedUrl ? (
-              <iframe
-                key={propertyMap.embedUrl}
-                title={street || t('home.streetView')}
-                src={propertyMap.embedUrl}
-                className="block h-[240px] w-full border-0 md:h-[280px]"
-                loading="lazy"
-                allowFullScreen
-                referrerPolicy="no-referrer-when-downgrade"
-              />
-            ) : (
-              <div className="flex h-[240px] flex-col items-center justify-center gap-2 bg-surface-container-low px-6 text-center md:h-[280px]">
-                <MapPin size={28} className="text-on-surface-variant/50" />
-                <p className="text-sm font-medium text-on-surface-variant">
-                  {t('home.noMap')}
-                </p>
-              </div>
-            )}
+          <div className="mt-4">
+            <HybridStreetView 
+              address={formData.address}
+              latitude={formData.latitude}
+              longitude={formData.longitude}
+              heading={formData.sv_heading}
+              pitch={formData.sv_pitch}
+              zoom={formData.sv_zoom}
+              streetviewUrl={streetviewUrl || propertyMap?.externalUrl}
+              onSaveCamera={async (pov) => {
+                console.log("Saved new POV:", pov);
+                if (onSaveStreetviewUrl) {
+                  onSaveStreetviewUrl(`https://maps.google.com/maps?layer=c&cbll=${pov.lat},${pov.lng}&cbp=0,${pov.heading},0,${pov.zoom},${pov.pitch}`);
+                }
+                
+                try {
+                  // Save coordinates to backend API dynamically
+                  const { apiRequest } = await import('../services/api');
+                  const audits = await apiRequest('/api/audits', { method: 'GET' });
+                  if (Array.isArray(audits) && audits.length > 0) {
+                    const activeAudit = audits.find(a => 
+                      (a.client?.address?.toLowerCase().trim() === formData.address?.toLowerCase().trim()) || 
+                      (a.building_details?.adres?.toLowerCase().trim() === formData.address?.toLowerCase().trim())
+                    ) || audits[0];
+
+                    if (activeAudit) {
+                      await apiRequest(`/api/audits/${activeAudit.id}`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          building_details: {
+                            latitude: String(pov.lat),
+                            longitude: String(pov.lng),
+                            sv_heading: String(pov.heading),
+                            sv_pitch: String(pov.pitch),
+                            sv_zoom: String(pov.zoom)
+                          }
+                        })
+                      });
+                      console.log("Successfully saved camera settings to backend.");
+                    }
+                  }
+                } catch (e) {
+                  console.error("Failed to save camera settings to backend", e);
+                }
+              }}
+            />
           </div>
 
-          {propertyMap?.externalUrl && (
+          {(propertyMap?.externalUrl || streetviewUrl) && (
             <a
-              href={propertyMap.externalUrl}
+              href={streetviewUrl || propertyMap?.externalUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="mx-0 mt-2 flex items-center justify-end gap-1 px-4 text-xs font-semibold text-primary hover:underline md:px-0"
