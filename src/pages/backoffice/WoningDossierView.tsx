@@ -3,9 +3,11 @@ import { InspectionData } from './backofficeTypes';
 import { 
   FileText, Image, PenTool, Database, FileDigit, HardDrive, 
   Upload, Trash2, X, AlertCircle, CheckCircle2 
-} from 'lucide-react';
+ } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { AppSelectWithOptions } from '../../components/common/AppSelect';
+import { apiRequest, getAuthToken } from '../../services/api';
+import { getPhotoDisplayUrl, uploadPhotoToAPI } from '../../utils/photoApiSync';
 
 const ModalSelect: React.FC<any> = ({ className, ...props }) => {
   return (
@@ -19,7 +21,7 @@ const ModalSelect: React.FC<any> = ({ className, ...props }) => {
 
 interface WoningDossierViewProps {
   data: InspectionData;
-  onChange: (path: string, value: string) => void;
+  onChange: (path: string, value: any) => void;
   onConstructieChange?: (constructies: any[]) => void;
 }
 
@@ -65,6 +67,106 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
   const [selectedCategory, setSelectedCategory] = useState<typeof documentCategories[0] | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [selectedElementId, setSelectedElementId] = useState<string>('');
+  
+  const [apiFiles, setApiFiles] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setApiFiles({
+      owner: (data as any)?.building_details_owner?.has_floor_plans === 'Ja' || !!(data as any)?.building_details_owner?.floor_plan_filename,
+      inspector: (data as any)?.building_details_inspector?.has_floor_plans === 'Ja' || !!(data as any)?.building_details_inspector?.floor_plan_filename,
+      backoffice: (data as any)?.building_details_backoffice?.has_floor_plans === 'Ja' || !!(data as any)?.building_details_backoffice?.floor_plan_filename
+    });
+  }, [
+    (data as any)?.building_details_owner?.has_floor_plans,
+    (data as any)?.building_details_owner?.floor_plan_filename,
+    (data as any)?.building_details_inspector?.has_floor_plans,
+    (data as any)?.building_details_inspector?.floor_plan_filename,
+    (data as any)?.building_details_backoffice?.has_floor_plans,
+    (data as any)?.building_details_backoffice?.floor_plan_filename
+  ]);
+
+  const handleApiFileUpload = async (level: string, file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+      await apiRequest(`/api/audits/${data.id}/building-details/${level}/upload`, {
+        method: 'POST',
+        body: formData
+      });
+      setApiFiles(prev => ({ ...prev, [level]: true }));
+      if (onChange) {
+        onChange(`building_details_${level}.has_floor_plans`, 'Ja');
+        onChange(`building_details_${level}.floor_plan_filename`, file.name);
+      }
+      alert('Tekening succesvol geüpload!');
+    } catch (e: any) {
+      console.error(e);
+      alert(`Uploaden mislukt: ${e.message}`);
+    }
+  };
+
+  const handleApiFileDelete = async (level: string) => {
+    try {
+      await apiRequest(`/api/audits/${data.id}/building-details/${level}/file`, {
+        method: 'DELETE'
+      });
+      setApiFiles(prev => ({ ...prev, [level]: false }));
+      if (onChange) {
+        onChange(`building_details_${level}.has_floor_plans`, 'Nee');
+        onChange(`building_details_${level}.floor_plan_filename`, '');
+      }
+      alert('Tekening succesvol verwijderd!');
+    } catch (e: any) {
+      console.error(e);
+      alert(`Verwijderen mislukt: ${e.message}`);
+    }
+  };
+
+  const handleDownloadFile = async (level: string, defaultFilename: string) => {
+    let newWindow: Window | null = null;
+    try {
+      newWindow = window.open('about:blank', '_blank');
+    } catch (e) {
+      newWindow = null;
+    }
+
+    try {
+      const token = getAuthToken();
+      const authRole = localStorage.getItem('auth_role') || 'BACKOFFICE';
+      const host = window.location.hostname ? `${window.location.protocol}//${window.location.hostname}:8000` : 'http://localhost:8000';
+      const headers: Record<string, string> = {
+        'X-Active-Role': authRole
+      };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+
+      const response = await fetch(`${host}/api/audits/${data.id}/building-details/${level}/file`, {
+        headers
+      });
+      if (!response.ok) {
+        if (newWindow) newWindow.close();
+        throw new Error(`Bestand ophalen mislukt (${response.status}: ${response.statusText})`);
+      }
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      if (newWindow) {
+        newWindow.location.href = url;
+      } else {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = defaultFilename;
+        document.body.appendChild(a);
+        a.click();
+        window.URL.revokeObjectURL(url);
+        document.body.removeChild(a);
+      }
+    } catch (err: any) {
+      if (newWindow) newWindow.close();
+      console.error(err);
+      alert(`Bestand openen mislukt: ${err.message || 'Onbekende fout'}`);
+    }
+  };
 
   const currentAddress = data.algemeen?.woning?.adres || 'default';
 
@@ -85,6 +187,53 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
       return {};
     }
   });
+
+  const [photosList, setPhotosList] = useState<any[]>(data.photos || []);
+
+  useEffect(() => {
+    if (Array.isArray(data.photos) && data.photos.length > 0) {
+      setPhotosList(data.photos);
+    }
+  }, [data.photos]);
+
+  useEffect(() => {
+    const fetchPhotos = async () => {
+      try {
+        if (data && data.id && !data.id.startsWith('cli_')) {
+          const res = await apiRequest(`/api/audits/${data.id}/photos`, { method: 'GET' });
+          if (Array.isArray(res)) {
+            setPhotosList(res);
+            return;
+          }
+        }
+
+        const audits = await apiRequest('/api/audits', { method: 'GET' });
+        if (Array.isArray(audits) && audits.length > 0) {
+          const targetAuditId = localStorage.getItem('active_audit_id') || audits[0].id;
+          const activeAudit = audits.find((a: any) => a.id === targetAuditId) || audits[0];
+          const res = await apiRequest(`/api/audits/${activeAudit.id}/photos`, { method: 'GET' });
+          if (Array.isArray(res)) {
+            setPhotosList(res);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to fetch photos in WoningDossierView:', err);
+      }
+    };
+
+    void fetchPhotos();
+  }, [data?.id]);
+
+  const handleDeleteApiPhoto = async (photoId: string) => {
+    try {
+      await apiRequest(`/api/photos/${photoId}`, { method: 'DELETE' });
+      setPhotosList(prev => prev.filter(p => p.id !== photoId));
+      alert('Foto succesvol verwijderd!');
+    } catch (e: any) {
+      console.error(e);
+      alert(`Verwijderen mislukt: ${e.message}`);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -135,6 +284,45 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
       delete newFiles[itemId];
       return newFiles;
     });
+  };
+
+  const getRoomName = (roomId: string) => {
+    const room = (data.rooms || []).find(r => r.id === roomId);
+    return room ? room.roomName : 'Onbekende kamer';
+  };
+
+  const getPhotoFormattedInfo = (photo: any) => {
+    const scopeStr = photo.scope || '';
+    const catStr = photo.category || '';
+    const subcatStr = photo.subcategory || '';
+    const roomName = photo.room_id ? getRoomName(photo.room_id) : '';
+    const floor = photo.floor_key || '';
+
+    const labels: string[] = [];
+
+    if (scopeStr.toLowerCase() === 'exterior' || scopeStr.toLowerCase() === 'exterieur') {
+      labels.push('Exterieur');
+      if (catStr === 'voor') labels.push('Voorgevel');
+      else if (catStr === 'achter') labels.push('Achtergevel');
+      else if (catStr === 'links') labels.push('Linkerzijgevel');
+      else if (catStr === 'rechts') labels.push('Rechterzijgevel');
+      else if (catStr) labels.push(catStr);
+    } else if (scopeStr.toLowerCase() === 'interior' || scopeStr.toLowerCase() === 'interieur') {
+      labels.push('Interieur');
+      if (roomName) labels.push(roomName);
+      if (floor) labels.push(`(${floor})`);
+      if (catStr) labels.push(catStr);
+    } else if (scopeStr.toLowerCase() === 'insulation' || scopeStr.toLowerCase() === 'isolatie') {
+      labels.push('Isolatie');
+      if (catStr) labels.push(catStr);
+    } else {
+      if (scopeStr) labels.push(scopeStr);
+      if (catStr) labels.push(catStr);
+    }
+
+    if (subcatStr) labels.push(subcatStr);
+
+    return labels.filter(Boolean).join(' - ');
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -195,11 +383,13 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
 
   const getCategoryFileCount = (catId: string) => {
     if (catId === 'fotos') {
-      return eligibleConstructies.filter(r => r.photoUrl).length;
+      return (data.photos || []).length + eligibleConstructies.filter(r => r.photoUrl).length;
+    }
+    if (catId === 'tekeningen') {
+      return Object.values(apiFiles).filter(Boolean).length;
     }
     
     const categoryItemIds: Record<string, string[]> = {
-      tekeningen: ['epa', 'thermisch'],
       installatie: ['verwarming', 'koeling', 'ventilatie', 'zonne'],
       constructie: ['deur', 'glas-paneel', 'gevel', 'vloer', 'dak'],
     };
@@ -351,98 +541,10 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
             <div className="flex-1 overflow-y-auto p-5 bg-gray-50/50 space-y-4">
               {selectedCategory.id === 'fotos' ? (
                 <div className="space-y-6">
-                  <div className="bg-primary/5 border border-primary/10 rounded-2xl p-4 flex gap-3">
-                    <AlertCircle className="text-primary shrink-0 mt-0.5" size={16} />
-                    <div>
-                      <h4 className="text-xs font-black text-primary uppercase tracking-wider">{t('woningdossier.constructionPhotos')}</h4>
-                      <p className="text-[11px] text-on-surface-variant/70 mt-1 leading-relaxed">
-                        {t('woningdossier.constructionPhotosDesc')}
-                      </p>
-                    </div>
-                  </div>
-
+                  {/* Element-tagged Photos Section */}
                   <div className="bg-white border border-outline-variant/10 p-4 rounded-2xl shadow-xs">
                     <h3 className="text-xs font-black text-on-background uppercase tracking-wider flex items-center gap-1.5 mb-3">
-                      <Upload size={13} className="text-primary" /> {t('woningdossier.uploadAndTag')}
-                    </h3>
-                    <div className="space-y-3">
-                      <div>
-                        <label className="block text-[10px] uppercase font-bold text-on-surface-variant/50 mb-1">
-                          {t('woningdossier.selectDestination')}
-                        </label>
-                        <ModalSelect
-                          className="input-field cursor-pointer"
-                          value={selectedElementId}
-                          onChange={(e: any) => setSelectedElementId(e.target.value)}
-                        >
-                          <option value="">{t('woningdossier.chooseElement')}</option>
-                          {eligibleConstructies.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              [{c.type}] {c.naam}
-                            </option>
-                          ))}
-                        </ModalSelect>
-                      </div>
-                      <div>
-                        <label className="block text-[10px] uppercase font-bold text-on-surface-variant/50 mb-1">
-                          {t('woningdossier.uploadPhotoFile')}
-                        </label>
-                        <input 
-                          type="file"
-                          id="drawer-bulk-img-uploader"
-                          className="hidden"
-                          accept="image/*"
-                          onChange={(e) => {
-                            const targetId = selectedElementId;
-                            if (!targetId) {
-                              alert(t('woningdossier.selectElementFirstAlert'));
-                              e.target.value = '';
-                              return;
-                            }
-                            const file = e.target.files?.[0];
-                            if (file && onConstructieChange) {
-                              const reader = new FileReader();
-                              reader.onload = (re) => {
-                                const dataUrl = re.target?.result as string;
-                                const updated = (data.constructies || []).map(r => {
-                                  if (r.id === targetId) {
-                                    return {
-                                      ...r,
-                                      photoUrl: dataUrl,
-                                      photoTag: `[${r.type}] ${r.naam}`
-                                    };
-                                  }
-                                  return r;
-                                });
-                                onConstructieChange(updated);
-                                setSelectedElementId('');
-                                e.target.value = '';
-                              };
-                              reader.readAsDataURL(file);
-                            }
-                          }}
-                        />
-                         <button 
-                           type="button"
-                           onClick={() => {
-                             const targetId = selectedElementId;
-                             if (!targetId) {
-                               alert(t('woningdossier.selectElementFirstAlert'));
-                               return;
-                             }
-                             document.getElementById('drawer-bulk-img-uploader')?.click();
-                           }}
-                           className="w-full py-3 bg-gray-50 hover:bg-primary/5 hover:border-primary/50 text-on-surface-variant/70 hover:text-primary font-bold border border-outline-variant/20 border-dashed rounded-xl text-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
-                         >
-                           <Image size={15} /> {t('woningdossier.selectAndUpload')}
-                         </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
-                    <h3 className="text-xs font-black text-on-surface-variant/75 uppercase tracking-wider">
-                      {t('woningdossier.photosPerElement', { count: eligibleConstructies.length })}
+                      <PenTool size={13} className="text-primary" /> {t('woningdossier.photosPerElement', { count: eligibleConstructies.length })}
                     </h3>
                     <div className="space-y-3">
                       {eligibleConstructies.map((item) => (
@@ -494,11 +596,6 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
                                 )}
                               </div>
                               <h4 className="text-xs font-black text-on-background mt-1 leading-tight">{item.naam}</h4>
-                              {item.photoTag && (
-                                <div className="mt-1.5 bg-gray-50 border border-outline-variant/10 px-2 py-0.5 text-[9px] text-on-surface-variant/70 font-semibold italic rounded-md w-fit">
-                                  Tag: {item.photoTag}
-                                </div>
-                              )}
                             </div>
 
                             <div className="mt-2 text-left">
@@ -507,26 +604,40 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
                                 id={`file-indirect-${item.id}`} 
                                 className="hidden" 
                                 accept="image/*"
-                                onChange={(e) => {
+                                onChange={async (e) => {
                                   const file = e.target.files?.[0];
-                                  if (file && onConstructieChange) {
-                                    const reader = new FileReader();
-                                    reader.onload = (re) => {
-                                      const dataUrl = re.target?.result as string;
+                                  if (!file) return;
+                                  try {
+                                    const uploadedUrl = await uploadPhotoToAPI(file, 'constructie', `[${item.type}] ${item.naam}`, undefined, undefined, data.id);
+                                    if (onConstructieChange) {
                                       const updated = (data.constructies || []).map(r => {
                                         if (r.id === item.id) {
                                           return {
                                             ...r,
-                                            photoUrl: dataUrl,
+                                            photoUrl: uploadedUrl,
                                             photoTag: `[${r.type}] ${r.naam}`
                                           };
                                         }
                                         return r;
                                       });
                                       onConstructieChange(updated);
-                                      e.target.value = '';
-                                    };
-                                    reader.readAsDataURL(file);
+                                    }
+                                    setPhotosList(prev => [
+                                      {
+                                        id: `p_${Date.now()}`,
+                                        audit_id: data.id,
+                                        file_url: uploadedUrl,
+                                        scope: 'constructie',
+                                        category: `[${item.type}] ${item.naam}`,
+                                        created_at: new Date().toISOString()
+                                      },
+                                      ...prev
+                                    ]);
+                                    e.target.value = '';
+                                    alert(`Foto succesvol geüpload voor ${item.naam}!`);
+                                  } catch (err: any) {
+                                    console.error('Failed to upload element photo:', err);
+                                    alert(`Uploaden mislukt: ${err.message}`);
                                   }
                                 }}
                               />
@@ -568,13 +679,133 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
                       ))}
                     </div>
                   </div>
+
+                  {/* Resident Photos Section */}
+                  <div className="bg-white border border-outline-variant/10 p-4 rounded-2xl shadow-xs">
+                    <h3 className="text-xs font-black text-on-background uppercase tracking-wider flex items-center gap-1.5 mb-3">
+                      <Image size={14} className="text-pink-600" /> Foto's van Bewoner ({photosList.length})
+                    </h3>
+                    {photosList.length === 0 ? (
+                      <p className="text-[11px] text-on-surface-variant/40 font-bold italic py-2">Geen bewoner foto's geüpload.</p>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-3">
+                        {photosList.map((photo) => (
+                          <div key={photo.id} className="border border-outline-variant/10 rounded-xl overflow-hidden relative bg-gray-50 flex flex-col group/photo">
+                            <div className="h-28 w-full relative overflow-hidden flex items-center justify-center">
+                              <img src={getPhotoDisplayUrl(photo.file_url)} alt={photo.file_name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/photo:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                                <a 
+                                  href={getPhotoDisplayUrl(photo.file_url)} 
+                                  target="_blank" 
+                                  rel="noopener noreferrer"
+                                  className="p-1.5 bg-white text-primary rounded-full shadow-md text-[10px] font-bold px-3 hover:bg-gray-100"
+                                >
+                                  Openen
+                                </a>
+                                <button 
+                                  type="button"
+                                  onClick={() => handleDeleteApiPhoto(photo.id)}
+                                  className="p-1.5 bg-white hover:bg-red-50 text-red-500 rounded-full shadow-md cursor-pointer"
+                                  title="Verwijderen"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="p-2 bg-white border-t border-outline-variant/5 flex flex-col gap-1">
+                              <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-primary/5 text-primary border border-primary/10 w-fit">
+                                {getPhotoFormattedInfo(photo)}
+                              </span>
+                              <div className="text-[9px] text-on-surface-variant/50 font-semibold truncate" title={photo.file_name}>
+                                {photo.file_name}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              ) : ['tekeningen', 'installatie', 'constructie'].includes(selectedCategory.id) ? (
+              ) : selectedCategory.id === 'tekeningen' ? (
                 <div className="space-y-4">
-                  {(selectedCategory.id === 'tekeningen' ? [
-                    { id: 'epa', title: t('woningdossier.epaGevels'), description: t('woningdossier.epaGevelsDesc') },
-                    { id: 'thermisch', title: t('woningdossier.thermischDoc'), description: t('woningdossier.thermischDocDesc') }
-                  ] : selectedCategory.id === 'installatie' ? [
+                  {[
+                    { id: 'owner', title: 'Tekening van Bewoner (PDF)', description: 'De plattegrond of tekening geüpload door de bewoner.' },
+                    { id: 'inspector', title: 'Tekening van Adviseur (PDF)', description: 'De plattegrond of tekening geüpload door de adviseur/inspecteur.' },
+                    { id: 'backoffice', title: 'Tekening van Backoffice (PDF)', description: 'De plattegrond of tekening geüpload door de backoffice.' }
+                  ].map((item) => {
+                    const isFileUploaded = !!apiFiles[item.id];
+                    return (
+                      <div key={item.id} className="bg-white border border-outline-variant/10 rounded-2xl p-4 shadow-xs hover:border-primary/30 transition-all group">
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="flex gap-3">
+                            <div className="mt-1 bg-gray-50 border border-outline-variant/10 p-2 rounded-xl text-on-surface-variant/40">
+                              <FileText size={24} />
+                            </div>
+                            <div>
+                              <h4 className="text-xs font-black text-on-background group-hover:text-primary transition-colors leading-tight">{item.title}</h4>
+                              <p className="text-[10px] text-on-surface-variant/50 font-semibold mt-1 leading-relaxed">{item.description}</p>
+                              {isFileUploaded ? (
+                                <div className="mt-3.5 flex items-center gap-2 text-[10px] text-green-700 font-bold bg-green-50 px-2 py-0.5 rounded-md w-fit border border-green-150">
+                                  <CheckCircle2 size={12} />
+                                  <span>
+                                    Gevonden op server{((data as any)?.[`building_details_${item.id}`]?.floor_plan_filename) ? `: ${(data as any)[`building_details_${item.id}`].floor_plan_filename}` : ''}
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="mt-3.5 flex items-center gap-2 text-[10px] text-orange-700 font-bold bg-orange-50 px-2 py-0.5 rounded-md w-fit border border-orange-150">
+                                  <AlertCircle size={12} /> Geen bestand
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex flex-col gap-1.5 shrink-0 animate-in fade-in">
+                            <input
+                              type="file"
+                              id={`file-upload-api-${item.id}`}
+                              className="hidden"
+                              accept="application/pdf,image/*"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                  handleApiFileUpload(item.id, file);
+                                  e.target.value = '';
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => document.getElementById(`file-upload-api-${item.id}`)?.click()}
+                              className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-dark text-white text-[10px] font-black rounded-xl transition-all shadow-sm cursor-pointer uppercase tracking-wider"
+                            >
+                              <Upload size={12} /> {t('woningdossier.upload')}
+                            </button>
+                            {isFileUploaded && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadFile(item.id, `tekening_${item.id}.pdf`)}
+                                  className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black rounded-xl transition-all shadow-sm cursor-pointer uppercase tracking-wider"
+                                >
+                                  Openen
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleApiFileDelete(item.id)}
+                                  className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-white border border-outline-variant/15 text-red-500 text-[10px] font-black rounded-xl hover:bg-red-50 hover:border-red-200 transition-all shadow-xs cursor-pointer uppercase tracking-wider"
+                                >
+                                  <Trash2 size={12} /> {t('woningdossier.delete')}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : ['installatie', 'constructie'].includes(selectedCategory.id) ? (
+                <div className="space-y-4">
+                  {(selectedCategory.id === 'installatie' ? [
                     { id: 'verwarming', title: t('woningdossier.verwarmingTapwater'), description: t('woningdossier.verwarmingTapwaterDesc') },
                     { id: 'koeling', title: t('woningdossier.koeling'), description: t('woningdossier.koelingDesc') },
                     { id: 'ventilatie', title: t('woningdossier.ventilatie'), description: t('woningdossier.ventilatieDesc') },
@@ -602,7 +833,7 @@ const WoningDossierView: React.FC<WoningDossierViewProps> = ({ data, onChange, o
                                 <div className="mt-3.5 flex items-center gap-2 text-[10px] text-green-700 font-bold bg-green-50 px-2 py-0.5 rounded-md w-fit border border-green-150">
                                   <CheckCircle2 size={12} />
                                   <span className="truncate max-w-[140px]" title={fileInfo.name}>{fileInfo.name}</span>
-                                  <span className="text-on-surface-variant/40 font-normal">({fileInfo.size})</span>
+                                  <span className="text-on-surface-variant/40 font-normal font-sans">({fileInfo.size})</span>
                                 </div>
                               ) : (
                                 <div className="mt-3.5 flex items-center gap-2 text-[10px] text-orange-700 font-bold bg-orange-50 px-2 py-0.5 rounded-md w-fit border border-orange-150">

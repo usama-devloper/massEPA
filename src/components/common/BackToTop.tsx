@@ -21,7 +21,7 @@ export const BackToTop = () => {
     scrollRoots.forEach((root) => {
       root.addEventListener('scroll', handleScroll, { passive: true });
     });
-    handleScroll({ target: document } as Event);
+    handleScroll({ target: document } as unknown as Event);
 
     return () => {
       scrollRoots.forEach((root) => {

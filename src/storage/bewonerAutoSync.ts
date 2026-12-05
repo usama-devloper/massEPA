@@ -3,10 +3,12 @@ import { apiRequest } from '../services/api';
 import { loadAlgemeenFromStorage, AlgemeenStoredData } from './algemeenData';
 import { loadInstallatieFromStorage, InstallatieData } from './installatieData';
 import { loadHouseDesignPageRaw } from './houseDesignPageData';
+import { loadInsulationFromStorage, InsulationStoredData } from './insulationData';
 
 let algemeenTimer: any = null;
 let installatieTimer: any = null;
 let houseDesignTimer: any = null;
+let insulationTimer: any = null;
 
 async function getTargetAuditId(): Promise<string | null> {
   const preferred = localStorage.getItem('active_audit_id') || localStorage.getItem('mepa_active_audit_id');
@@ -53,6 +55,17 @@ export async function syncAlgemeenToAPI(overrideData?: Partial<AlgemeenStoredDat
       }
     }
 
+    const existingFlagsStr = data.fieldFlags || '';
+    let flagsObj: any = {};
+    try {
+      if (existingFlagsStr) {
+        flagsObj = typeof existingFlagsStr === 'object' ? existingFlagsStr : JSON.parse(existingFlagsStr);
+      }
+    } catch {}
+    if (Array.isArray(data.confirmedFields) && data.confirmedFields.length > 0) {
+      flagsObj.confirmed_fields = data.confirmedFields;
+    }
+
     const payload: any = {
       building_details: {
         gebouwtype: data.buildingType || undefined,
@@ -78,6 +91,7 @@ export async function syncAlgemeenToAPI(overrideData?: Partial<AlgemeenStoredDat
         gebouwhoogte: data.gebouwhoogte || undefined,
         wijk: data.wijk || undefined,
         gemeent: data.gemeente || undefined,
+        field_flags: Object.keys(flagsObj).length > 0 ? JSON.stringify(flagsObj) : undefined,
       }
     };
 
@@ -118,10 +132,15 @@ export async function syncInstallatieToAPI(overrideData?: Partial<InstallatieDat
       ? { ...loadInstallatieFromStorage(), ...overrideData } 
       : loadInstallatieFromStorage();
 
+    const resolvedOpwekker = (data.ventilationOpwekker === 'Anders' || !data.ventilationOpwekker)
+      ? (data.otherVentilationOpwekker || 'Anders')
+      : data.ventilationOpwekker;
+
     const payload: any = {
       verwarming: [{
         heating_system_type: data.heatingSystemType || '',
         merk_type: data.heatingSystemType || '',
+        systeem: data.heatingSystemType || 'Individueel',
         heating_location: data.heatingLocation || '',
         other_heating_location: data.otherHeatingLocation || '',
         afgiftesysteem: data.emissionSystemType || 'Vloerverwarming',
@@ -132,20 +151,23 @@ export async function syncInstallatieToAPI(overrideData?: Partial<InstallatieDat
         systeem: data.ventilationType === 'mechanical' 
           ? 'Mechanische afzuiging' 
           : (data.ventilationType === 'natural' ? 'Natuurlijke ventilatie' : ''),
-        ventilation_co2: data.ventilationCo2 !== null ? (data.ventilationCo2 ? 'Ja' : 'Nee') : '',
-        merk_type: data.ventilationOpwekker || '',
-        other_ventilatie_text: data.otherVentilatieText || '',
+        ventilation_co2: data.ventilationCo2 !== null && data.ventilationCo2 !== undefined ? (data.ventilationCo2 ? 'Ja' : 'Nee') : '',
+        merk_type: resolvedOpwekker || '',
+        other_ventilatie_text: data.otherVentilationOpwekker || data.otherVentilatieText || '',
         ventilatie_sensor_locations: JSON.stringify(data.ventilatieSensorsByFloor || {}),
       }],
       tapwater: [{
-        heating_same_as_water: data.heatingSameAsWater !== null ? (data.heatingSameAsWater ? 'Ja' : 'Nee') : '',
+        heating_same_as_water: data.heatingSameAsWater !== null && data.heatingSameAsWater !== undefined ? (data.heatingSameAsWater ? 'Ja' : 'Nee') : '',
         tap_water_generator: data.tapWaterGenerator || '',
         tap_water_device: data.tapWaterDevice || '',
+        merk_type: data.tapWaterDevice || data.tapWaterGenerator || '',
+        systeem: data.heatingSameAsWater ? 'Gecombineerd met CV' : (data.tapWaterGenerator || 'Individueel'),
         tap_water_location: data.tapWaterLocation || '',
         tap_water_custom_location: data.tapWaterCustomLocation || '',
       }],
       koeling: [{
-        active_cooling: data.activeCooling !== null ? (data.activeCooling ? 'Ja' : 'Nee') : '',
+        active_cooling: data.activeCooling !== null && data.activeCooling !== undefined ? (data.activeCooling ? 'Ja' : 'Nee') : '',
+        systeem: data.activeCooling ? (data.coolingGeneratorType || 'Individueel') : 'Niet aanwezig',
         cooling_locations: JSON.stringify(data.coolingRoomsByFloor || {}),
         other_cooling_room: data.otherCoolingRoom || '',
         cooling_generator_type: data.coolingGeneratorType || '',
@@ -154,7 +176,8 @@ export async function syncInstallatieToAPI(overrideData?: Partial<InstallatieDat
         cooling_year_built: data.coolingYearBuilt || '',
       }],
       zonnepanelen: [{
-        solar_panels: data.solarPanels !== null ? (data.solarPanels ? 'Ja' : 'Nee') : '',
+        solar_panels: data.solarPanels !== null && data.solarPanels !== undefined ? (data.solarPanels ? 'Ja' : 'Nee') : '',
+        systeem: data.solarPanels ? 'PV-panelen' : 'Niet aanwezig',
         solar_panel_count: data.solarPanelCount || '',
         aantal: data.solarPanelCount ? parseInt(data.solarPanelCount, 10) : undefined,
         solar_tilt_angle: data.solarTiltAngle || '',
@@ -233,6 +256,52 @@ export function debouncedSyncHouseDesign(): void {
 }
 
 /**
+ * Synchronizes insulation details to the backend API immediately.
+ */
+export async function syncInsulationToAPI(overrideData?: Partial<InsulationStoredData>): Promise<void> {
+  if (insulationTimer) {
+    clearTimeout(insulationTimer);
+    insulationTimer = null;
+  }
+
+  try {
+    const auditId = await getTargetAuditId();
+    if (!auditId) return;
+
+    const data: InsulationStoredData = overrideData 
+      ? { ...loadInsulationFromStorage(), ...overrideData } 
+      : loadInsulationFromStorage();
+
+    const payload: any = {
+      insulation: {
+        insulationSpecs: data.insulationSpecs || {},
+        doorIsolated: data.doorIsolated,
+        hasNewInsulation: data.hasNewInsulation,
+        selectedCategories: data.selectedCategories || [],
+      }
+    };
+
+    await apiRequest(`/api/audits/${auditId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    console.warn('[syncInsulationToAPI] Error saving to API:', err);
+  }
+}
+
+/**
+ * Debounced sync for insulation details (500ms delay).
+ */
+export function debouncedSyncInsulation(data?: Partial<InsulationStoredData>): void {
+  if (insulationTimer) clearTimeout(insulationTimer);
+  insulationTimer = setTimeout(() => {
+    void syncInsulationToAPI(data);
+  }, 500);
+}
+
+/**
  * Flushes all pending syncs immediately (useful on navigation and before logout).
  */
 export async function flushAllBewonerSync(): Promise<void> {
@@ -241,6 +310,7 @@ export async function flushAllBewonerSync(): Promise<void> {
       syncAlgemeenToAPI(),
       syncInstallatieToAPI(),
       syncHouseDesignToAPI(),
+      syncInsulationToAPI(),
     ]);
   } catch (err) {
     console.warn('[flushAllBewonerSync] Error during flush:', err);

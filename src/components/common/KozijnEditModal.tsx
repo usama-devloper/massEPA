@@ -20,8 +20,8 @@ interface KozijnEditModalProps {
   data?: InspectionData;
   flagKey?: string;
   onFlagChange?: (key: string, val: 'red' | 'yellow' | 'green' | null) => void;
-  onFieldEdit?: (key: string) => void;
   onChangeData?: (path: string, val: any) => void;
+  onFieldEdit?: (key: string) => void;
 }
 
 export const KozijnEditModal: React.FC<KozijnEditModalProps> = ({
@@ -37,8 +37,7 @@ export const KozijnEditModal: React.FC<KozijnEditModalProps> = ({
 }) => {
   const { t } = useLanguage();
   const [editingRow, setEditingRow] = useState<KozijnRow & { photos?: string[], photoUrl?: string } | null>(null);
-
-  const updateField = (updates: Partial<KozijnRow & { photos?: string[], photoUrl?: string }>) => {
+  const updateField = (updates: Partial<KozijnRow & { photos?: string[]; photoUrl?: string }>) => {
     if (!editingRow) return;
     setEditingRow({ ...editingRow, ...updates });
     if (flagKey && onFieldEdit) {
@@ -145,7 +144,7 @@ export const KozijnEditModal: React.FC<KozijnEditModalProps> = ({
         saveLabel={t('common.save')}
         cancelLabel={t('common.cancel')}
       >
-        <div className="space-y-4 max-w-2xl mx-auto">
+        <div className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('structural.name')}</label>
@@ -271,21 +270,16 @@ export const KozijnEditModal: React.FC<KozijnEditModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1">{t('structural.flagStatus') || 'FLAG / STATUS'}</label>
-            <div className="flex items-center gap-1.5 mt-1 ml-0.5">
-              <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
-                SYS
-              </span>
-              <AppFlagPicker
-                value={editingRow.flag}
-                onChange={(val) => {
-                  updateField({ flag: val || undefined  });
-                  if (flagKey && onFlagChange) {
-                    onFlagChange(flagKey, val || null);
-                  }
-                }}
-              />
-            </div>
+            <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider mb-1.5">{t('structural.flagStatus') || 'FLAG / STATUS'}</label>
+            <AppFlagPicker
+              value={editingRow.field_flags || (editingRow as any).flag}
+              onChange={(val) => {
+                updateField({ field_flags: val || undefined, flag: val || undefined } as any);
+                if (flagKey && onFlagChange) {
+                  onFlagChange(flagKey, val || null);
+                }
+              }}
+            />
           </div>
 
           <div>
@@ -308,7 +302,7 @@ export const KozijnEditModal: React.FC<KozijnEditModalProps> = ({
                         onClick={() => setGlobalPhotoModalOpen(true)}
                       >
                         <Camera size={11} />
-                        {t('structural.addPhoto')}
+                        {t('structural.addPhoto', { defaultValue: 'Add Photo' })}
                       </button>
                     </div>
                   </div>
@@ -377,4 +371,3 @@ export const KozijnEditModal: React.FC<KozijnEditModalProps> = ({
     </>
   );
 };
-

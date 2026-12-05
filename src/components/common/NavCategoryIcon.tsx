@@ -19,7 +19,8 @@ import { Step } from '../../types';
 
 /** Installaties: cog + wrench (icons-only preview). */
 export function InstallatieNavIcon({ size = 16, className = '', ...props }: LucideProps) {
-  const wrenchSize = Math.max(10, Math.round(size * 0.58));
+  const numericSize = typeof size === 'number' ? size : Number(size) || 16;
+  const wrenchSize = Math.max(10, Math.round(numericSize * 0.58));
   return (
     <span
       className={`relative inline-flex shrink-0 items-center justify-center ${className}`}

@@ -43,6 +43,16 @@ interface AlgemeenPageProps {
   setBouwjaar: (value: string) => void;
   floorArea: string;
   setFloorArea: (value: string) => void;
+  vloerenType?: string;
+  setVloerenType?: (value: string) => void;
+  wandenType?: string;
+  setWandenType?: (value: string) => void;
+  gboT?: string | string[];
+  setGboT?: (value: any) => void;
+  leidingdoorvoeren?: string;
+  setLeidingdoorvoeren?: (value: string) => void;
+  avr?: string;
+  setAvr?: (value: string) => void;
   buurt: string;
   setBuurt: (value: string) => void;
   wijk: string;

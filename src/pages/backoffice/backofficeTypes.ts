@@ -33,6 +33,7 @@ export interface ConstructionRow {
   photos?: string[];
   uWaarde?: string;
   flag?: 'red' | 'yellow' | 'green';
+  field_flags?: any;
 }
 
 export interface KozijnRow {
@@ -46,6 +47,7 @@ export interface KozijnRow {
   flag?: 'red' | 'yellow' | 'green';
   photos?: string[];
   photoUrl?: string;
+  field_flags?: any;
 }
 
 export interface InstallatieRow {
@@ -83,9 +85,16 @@ export interface InspectionData {
       financieelComplex: string;
       svbStatus: string;
       bron: string;
-      floorConstructieType: string;
-      wallConstructieType: string;
+      floorConstructieType?: string;
+      wallConstructieType?: string;
       photos?: string[];
+      bouwjaar?: string;
+      number_of_floors?: number;
+      basement?: string;
+      crawling_space?: string;
+      renovation_status?: string;
+      renovation_year?: string;
+      has_floor_plans?: string;
     };
     bewoner: {
       nummer: string;
@@ -123,6 +132,7 @@ export interface InspectionData {
       email: string;
       contactAddress: string;
     };
+    field_flags?: any;
   };
   constructies: ConstructionRow[];
   kozijnen: KozijnRow[];
@@ -133,7 +143,7 @@ export interface InspectionData {
   envelope?: any[];
   facadesData?: any[];
   interiorSpacesData?: any[];
-  overstek: {
+  overstek?: {
     overstekAanwezig: string;
     overstekDiepte: string;
     overstekBreedte: string;
@@ -221,8 +231,28 @@ export interface InspectionData {
     koelIdentiekeSystemen?: string;
     verwarmIdentiekeSystemen?: string;
     zonIdentiekeSystemen?: string;
+    ventFlowRate?: string;
   };
   calcOverrides?: any;
+  protocolVersion?: string;
+  photos?: any[];
+  rooms?: any[];
+  field_flags?: any;
+  streetviewUrl?: string;
+  streetview_url?: string;
+  verwarming?: any[];
+  ventilatie?: any[];
+  tapwater?: any[];
+  koeling?: any[];
+  zonnepanelen?: any[];
+  building_details?: any;
+  building_details_owner?: any;
+  building_details_inspector?: any;
+  building_details_backoffice?: any;
+  bid_intern?: any;
+  client?: any;
+  inspector?: any;
+  floorplan_questions?: any;
 }
 
 export type ViewType =
@@ -245,7 +275,9 @@ export type ViewType =
   | 'bouwkundig-dak'
   | 'identificatie'
   | 'woningdossier'
-  | 'invoersheet'
+  | 'photos'
+  | '3dbag'
+  | 'glbbuilding'
   | 'settings';
 
 export interface User {

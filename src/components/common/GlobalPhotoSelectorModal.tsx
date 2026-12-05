@@ -7,6 +7,7 @@ interface GlobalPhotoSelectorModalProps {
   isOpen: boolean;
   title?: string;
   categoryName?: string;
+  photoCategory?: string;
   data: InspectionData;
   onClose: () => void;
   onSelect: (dataUrls: string[]) => void;

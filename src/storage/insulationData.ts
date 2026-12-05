@@ -10,6 +10,7 @@ export type InsulationSpec = {
   customMaterial: string;
   thickness: string;
   yearBuilt: string;
+  brandAndType?: string;
 };
 
 export type InsulationImageFile = {

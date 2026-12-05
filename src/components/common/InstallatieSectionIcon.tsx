@@ -1,4 +1,4 @@
-import type { InstallatieSectionId } from '../storage/installatieData';
+import type { InstallatieSectionId } from '../../storage/installatieData';
 
 /** Beautiful 3D custom PNG icons located in the public directory. */
 export const INSTALLATIE_CUSTOM_ICON_SRC: Record<InstallatieSectionId, string> = {

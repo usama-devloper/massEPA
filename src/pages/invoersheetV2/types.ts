@@ -15,7 +15,7 @@ export interface EnvelopeElement {
   gValue?: number; // Solar transmission
   insulationType: string;
   insulationThicknessMm: number;
-  qualityStatement: boolean;
+  qualityStatement?: boolean;
   bcrgCode?: string;
   inspectionPhotoUrl?: string;
   verified: boolean;

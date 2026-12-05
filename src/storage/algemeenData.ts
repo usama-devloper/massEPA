@@ -18,6 +18,8 @@ export type AlgemeenStoredData = {
   wijk: string;
   gemeente: string;
   gebouwhoogte: string;
+  fieldFlags?: string | Record<string, any>;
+  confirmedFields?: string[];
 };
 
 export function loadAlgemeenFromStorage(): Partial<AlgemeenStoredData> {

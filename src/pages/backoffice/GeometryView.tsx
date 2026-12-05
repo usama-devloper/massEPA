@@ -15,12 +15,11 @@ import { useLanguage } from '../../context/LanguageContext';
 import { AppSelectWithOptions } from '../../components/common/AppSelect';
 import { translateOverstekOption } from '../../i18n/translateOptions';
 import { PhotoViewerModal } from '../../components/common/PhotoViewerModal';
-import { GlobalPhotoSelectorModal } from '../../components/common/GlobalPhotoSelectorModal';
-import { DataTable } from '../../components/common/DataTable';
 import { slidesFromUrls } from '../../utils/photoViewer';
 import { AppFlagPicker } from '../../components/common/AppFlagPicker';
 import { AppModal } from '../../components/common/AppModal';
-import { BouwkundigEditModal } from '../../components/common/BouwkundigEditModal';
+import { GlobalPhotoSelectorModal } from '../../components/common/GlobalPhotoSelectorModal';
+import { apiRequest, getPhotoDisplayUrl } from '../../services/api';
 
 const LocalSelect: React.FC<any> = ({ className, ...props }) => {
   return (
@@ -60,20 +59,51 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
   const [lightboxTitle, setLightboxTitle] = useState<string>('');
   const [lightboxPhotos, setLightboxPhotos] = useState<string[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState<number>(0);
+  const [editingGevelRowIdx, setEditingGevelRowIdx] = useState<number | null>(null);
+  const [editingVloerRowIdx, setEditingVloerRowIdx] = useState<number | null>(null);
+  const [editingDakRowIdx, setEditingDakRowIdx] = useState<number | null>(null);
   const [editingOverstekRowIdx, setEditingOverstekRowIdx] = useState<number | null>(null);
-  const [editingBouwkundigRow, setEditingBouwkundigRow] = useState<any>(null);
-  const [editingBouwkundigIndex, setEditingBouwkundigIndex] = useState<number | null>(null);
-  const [isBouwkundigModalOpen, setIsBouwkundigModalOpen] = useState(false);
   const [tempKozijnLinks, setTempKozijnLinks] = useState<Record<string, boolean>>({});
   const [globalPhotoModalOpen, setGlobalPhotoModalOpen] = useState(false);
+  // Dropdown states
+  const [isCityDropdownOpen, setIsCityDropdownOpen] = useState(false);
+  const [isTimeDropdownOpen, setIsTimeDropdownOpen] = useState(false);
+  const [isInspectorDropdownOpen, setIsInspectorDropdownOpen] = useState(false);
+  // Inspectors fetched from backend
+  const [inspectors, setInspectors] = useState<string[]>([]);
+
+  // Fetch inspectors on mount
+  useEffect(() => {
+    const fetchInspectors = async () => {
+      const currentRole = localStorage.getItem('auth_role') || '';
+      if (currentRole.toUpperCase().includes('INSPECT')) return;
+      try {
+        const users = await apiRequest('/api/users');
+        if (Array.isArray(users)) {
+          const filtered = users
+            .filter((u: any) => {
+              const role = (u.role || '').toUpperCase();
+              return role.includes('INSPECT');
+            })
+            .map((u: any) => u.full_name || u.email || '');
+          setInspectors(filtered);
+        } else {
+          setInspectors([]);
+        }
+      } catch (e: any) {
+        if (e.status === 403) {
+          console.warn('Forbidden: Cannot fetch inspectors');
+        } else {
+          console.warn('Failed to load inspectors', e);
+        }
+        setInspectors([]);
+      }
+    };
+    fetchInspectors();
+  }, []);
+
+  const [globalUploadContext, setGlobalUploadContext] = useState<{ idx: number; type: 'bouwkundig' | 'kozijn' } | null>(null);
   const globalFileInputRef = useRef<HTMLInputElement>(null);
-  
-  const [globalUploadContext, setGlobalUploadContext] = useState<{
-    type: 'gevel' | 'vloer' | 'dak' | 'kozijn' | 'direct';
-    idx: number;
-    rowType?: string;
-    constructieId?: string;
-  } | null>(null);
 
   const handleGlobalUploadAction = (capture: boolean) => {
     if (globalFileInputRef.current) {
@@ -93,7 +123,52 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
     setLightboxTitle(title);
   };
 
+  const handleDirectUpload = (rowType: string, constructieId: string, idxInTab: number, event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (re) => {
+        const dataUrl = re.target?.result as string;
+        const currentTabRows = bouwkundigRows.filter(row => {
+          if (activeTab === 'bouwkundig-gevel') return row.type === 'Gevel';
+          if (activeTab === 'bouwkundig-vloer') return row.type === 'Vloer';
+          if (activeTab === 'bouwkundig-dak') return row.type === 'Dak';
+          return true;
+        });
+        const rowToUpdate = currentTabRows[idxInTab];
+        if (!rowToUpdate) return;
+        const originalIdx = bouwkundigRows.indexOf(rowToUpdate);
+        if (originalIdx !== -1) {
+          const currentPhotos = rowToUpdate.photos || [];
+          if (rowToUpdate.photoUrl && !currentPhotos.includes(rowToUpdate.photoUrl)) currentPhotos.push(rowToUpdate.photoUrl);
+          const merged = [...currentPhotos, dataUrl];
+          const updatedRow = { ...rowToUpdate, photos: merged, photoUrl: dataUrl };
+          const nextRows = bouwkundigRows.map((r, i) => i === originalIdx ? updatedRow : r);
+          onChange('bouwkundigRows', nextRows);
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+  };
 
+  const handleKozijnUpload = (idx: number, event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (re) => {
+        const dataUrl = re.target?.result as string;
+        const rowToUpdate = kozijnenLibrary[idx];
+        if (!rowToUpdate) return;
+        const currentPhotos = rowToUpdate.photos || [];
+        if (rowToUpdate.photoUrl && !currentPhotos.includes(rowToUpdate.photoUrl)) currentPhotos.push(rowToUpdate.photoUrl);
+        const merged = [...currentPhotos, dataUrl];
+        const updatedRow = { ...rowToUpdate, photos: merged, photoUrl: dataUrl };
+        const nextRows = kozijnenLibrary.map((r, i) => i === idx ? updatedRow : r);
+        onChange('kozijnenLibrary', nextRows);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
 
   const [selectedId, setSelectedId] = useState('back-gevel');
   const [activeTabState, setActiveTabState] = useState<'bouwkundig' | 'overstek' | 'library' | 'bouwkundig-gevel' | 'bouwkundig-vloer' | 'bouwkundig-dak'>('bouwkundig');
@@ -116,37 +191,13 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
   }, [flags, data?.clientId]);
 
   const toggleFlag = (fieldKey: string, status: 'red' | 'yellow' | 'green' | null) => {
-    const current = flags[fieldKey];
-    const nextStatus = current === status ? null : status;
-    
     setFlags(prev => {
-      const updated = { ...prev };
-      if (nextStatus === null) delete updated[fieldKey];
-      else updated[fieldKey] = nextStatus;
-      return updated;
+      const current = prev[fieldKey];
+      return {
+        ...prev,
+        [fieldKey]: current === status ? null : status
+      };
     });
-
-    const newGlobalFlags = { ...((data.installations as any)?.flags || {}) };
-    if (nextStatus === null) delete newGlobalFlags[fieldKey];
-    else newGlobalFlags[fieldKey] = nextStatus;
-    if (onChange) onChange('installations.flags', newGlobalFlags);
-  };
-
-  const setFieldFlag = (fieldKey: string, next: 'red' | 'yellow' | 'green' | null) => {
-    setFlags(prev => {
-      const updated = { ...prev };
-      if (next === null) {
-        delete updated[fieldKey];
-      } else {
-        updated[fieldKey] = next;
-      }
-      return updated;
-    });
-
-    const newGlobalFlags = { ...((data.installations as any)?.flags || {}) };
-    if (next === null) delete newGlobalFlags[fieldKey];
-    else newGlobalFlags[fieldKey] = next;
-    if (onChange) onChange('installations.flags', newGlobalFlags);
   };
 
   const activeTab = forcedTab || activeTabState;
@@ -155,83 +206,12 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
     if (onTabChange) onTabChange(tab);
   };
 
-  const [editingGevelRowIdx, setEditingGevelRowIdx] = useState<number | null>(null);
-  const [editingVloerRowIdx, setEditingVloerRowIdx] = useState<number | null>(null);
-  const [editingDakRowIdx, setEditingDakRowIdx] = useState<number | null>(null);
-
   const constructies = data.constructies || [];
   const kozijnen = data.kozijnen || [];
 
-  const clientId = data?.clientId || 'default';
+  const [elements, setElements] = useState<any[]>([]);
 
-  const defaultElementsList = [
-    {
-      id: 'front-gevel', label: 'Front gevel', area: '28.5', status: 'completed', type: 'Gevel',
-      vloer: 'Begane Grondvloer', perimeter: '23.4', vloerIsolatie: 'Ja', platDakIsolatie: 'Niet van toepassing', grenstAanPlatDak: 'Niet van toepassing', areaPlatDak: '0.0',
-      isolatie: 'Geisoleerd', orientatie: 'Noord', grenstAan: 'Buitenlucht', hellingshoek: '90', kozijnstaat: 'Goed',
-      gevel: 'Recht', kozijn: 'Ja', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '2'
-    },
-    {
-      id: 'back-gevel', label: 'Back gevel', area: '32.1', status: 'warning', type: 'Gevel',
-      vloer: 'Begane Grondvloer', perimeter: '26.8', vloerIsolatie: 'Ja', platDakIsolatie: 'Niet van toepassing', grenstAanPlatDak: 'Niet van toepassing', areaPlatDak: '0.0',
-      isolatie: 'Geisoleerd', orientatie: 'Zuid', grenstAan: 'Buitenlucht', hellingshoek: '90', kozijnstaat: 'Goed',
-      gevel: 'Recht', kozijn: 'Ja', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '4'
-    },
-    {
-      id: 'left-gevel', label: 'Left gevel', area: '24.8', status: 'completed', type: 'Gevel',
-      vloer: 'Begane Grondvloer', perimeter: '18.2', vloerIsolatie: 'Ja', platDakIsolatie: 'Niet van toepassing', grenstAanPlatDak: 'Niet van toepassing', areaPlatDak: '0.0',
-      isolatie: 'Geisoleerd', orientatie: 'Oost', grenstAan: 'Buitenlucht', hellingshoek: '90', kozijnstaat: 'Goed',
-      gevel: 'Recht', kozijn: 'Ja', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '2'
-    },
-    {
-      id: 'right-gevel', label: 'Right gevel', area: '24.7', status: 'completed', type: 'Gevel',
-      vloer: 'Begane Grondvloer', perimeter: '18.2', vloerIsolatie: 'Ja', platDakIsolatie: 'Niet van toepassing', grenstAanPlatDak: 'Niet van toepassing', areaPlatDak: '0.0',
-      isolatie: 'Geisoleerd', orientatie: 'West', grenstAan: 'Buitenlucht', hellingshoek: '90', kozijnstaat: 'Goed',
-      gevel: 'Recht', kozijn: 'Ja', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '1'
-    },
-    {
-      id: 'plat-dak', label: 'Plat Dak', area: '70.2', status: 'warning', type: 'Dak',
-      vloer: 'Niet van toepassing', perimeter: '0.0', vloerIsolatie: 'Nee', platDakIsolatie: 'Geisoleerd', grenstAanPlatDak: 'Buitenlucht', areaPlatDak: '70.2',
-      isolatie: 'Geisoleerd', orientatie: 'Horizontaal', grenstAan: 'Buitenlucht', hellingshoek: '0', kozijnstaat: 'Niet van toepassing',
-      gevel: 'Horizontaal', kozijn: 'Nee', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '0'
-    },
-    {
-      id: 'hellend-dak', label: 'Hellend Dak', area: '58.4', status: 'todo', type: 'Dak',
-      vloer: 'Niet van toepassing', perimeter: '0.0', vloerIsolatie: 'Nee', platDakIsolatie: 'Niet van toepassing', grenstAanPlatDak: 'Niet van toepassing', areaPlatDak: '0.0',
-      isolatie: 'Niet geisoleerd', orientatie: 'Zuid', grenstAan: 'Buitenlucht', hellingshoek: '45', kozijnstaat: 'Goed',
-      gevel: 'Schuin', kozijn: 'Nee', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '0'
-    },
-    {
-      id: 'vloer', label: 'Begane Grondvloer', area: '70.2', status: 'completed', type: 'Vloer',
-      vloer: 'Begane Grondvloer', perimeter: '32.4', vloerIsolatie: 'Ja', platDakIsolatie: 'Niet van toepassing', grenstAanPlatDak: 'Niet van toepassing', areaPlatDak: '0.0',
-      isolatie: 'Geisoleerd', orientatie: 'Horizontaal', grenstAan: 'Grond', hellingshoek: '0', kozijnstaat: 'Niet van toepassing',
-      gevel: 'Horizontaal', kozijn: 'Nee', belemmering: 'Geen', zonwering: 'Geen', kozijnenCount: '0'
-    },
-  ];
-
-  const [elements, setElements] = useState<any[]>(() => {
-    try {
-      const saved = localStorage.getItem(`geometry_elements_${clientId}`);
-      return saved ? JSON.parse(saved) : defaultElementsList;
-    } catch {
-      return defaultElementsList;
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(`geometry_elements_${clientId}`, JSON.stringify(elements));
-      if (onChange) {
-        onChange('geometryElements', elements as any);
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }, [elements, clientId, onChange]);
-
-  const kozijnenLibrary = data.kozijnenLibrary || [
-    { id: 'k1', naam: 'D1', width: '1.33', height: '2.46', area: '1.98', constructie: '1520 + 1920_Deur ongeïsoleerd (U = 3.40)' },
-  ];
+  const kozijnenLibrary = data.kozijnenLibrary || [];
 
   const handleAddKozijnRow = () => {
     const newId = `k${kozijnenLibrary.length + 1}-${Date.now()}`;
@@ -241,7 +221,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
       width: '0',
       height: '0',
       area: '0.00',
-      constructie: '1520 + 1920_Raam HR++ glas (Hout, U = 1.80, g = 0.60)'
+      constructie: ''
     }];
     onChange('kozijnenLibrary', nextRows);
   };
@@ -281,14 +261,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
     onChange('kozijnenLibrary', nextRows);
   };
 
-  const bouwkundigRows = data.bouwkundigRows || [
-    { kozijnIds: [] as string[], constructieId: 'c1', type: 'Gevel', kozijnArea: '0.00', gevel: 'Achtergevel', gevelIsolatie: '...', orientation: 'Z', grenstAan: 'Buitenlucht', breedte: '5.00', hoogte: '3.04', oppervlakte: '15.20', hellingshoek: '90', kozijn: '', naam: 'Achtergevel', invoer: 'Archiefonderzoek', rc: '2.5', perimeter: '' },
-    { kozijnIds: [] as string[], constructieId: 'c2', type: 'Vloer', kozijnArea: '0.00', gevel: '', gevelIsolatie: 'Ja', orientation: '', grenstAan: 'Kruipruimte', breedte: '10.00', hoogte: '7.02', oppervlakte: '70.20', hellingshoek: '0', kozijn: '', naam: 'Begane Grondvloer', invoer: 'Archiefonderzoek', rc: '5.71', perimeter: '32.4' }
-  ];
+  const bouwkundigRows = data.bouwkundigRows || [];
 
   const handleAddGevelRow = () => {
     const newIdx = bouwkundigRows.length;
-    const newRow = {
+    const nextRows = [...bouwkundigRows, {
       kozijnIds: [],
       constructieId: '',
       type: 'Gevel',
@@ -306,18 +283,15 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
       invoer: 'Archiefonderzoek',
       rc: '',
       perimeter: ''
-    };
-    setEditingBouwkundigRow({
-      ...newRow,
-      flag: (data.installations as any)?.flags?.[`bouwkundig_${bouwkundigRows.length}`]
-    });
-    setEditingBouwkundigIndex(newIdx);
-    setIsBouwkundigModalOpen(true);
+    }];
+    onChange('bouwkundigRows', nextRows);
+    setTempKozijnLinks({});
+    setEditingGevelRowIdx(newIdx);
   };
 
   const handleAddVloerRow = () => {
     const newIdx = bouwkundigRows.length;
-    const newRow = {
+    const nextRows = [...bouwkundigRows, {
       kozijnIds: [],
       constructieId: '',
       type: 'Vloer',
@@ -335,18 +309,14 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
       invoer: 'Archiefonderzoek',
       rc: '',
       perimeter: ''
-    };
-    setEditingBouwkundigRow({
-      ...newRow,
-      flag: (data.installations as any)?.flags?.[`bouwkundig_${bouwkundigRows.length}`]
-    });
-    setEditingBouwkundigIndex(newIdx);
-    setIsBouwkundigModalOpen(true);
+    }];
+    onChange('bouwkundigRows', nextRows);
+    setEditingVloerRowIdx(newIdx);
   };
 
   const handleAddDakRow = () => {
     const newIdx = bouwkundigRows.length;
-    const newRow = {
+    const nextRows = [...bouwkundigRows, {
       kozijnIds: [] as string[],
       constructieId: '',
       type: 'Dak',
@@ -364,40 +334,27 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
       invoer: 'Archiefonderzoek',
       rc: '',
       perimeter: ''
-    };
-    setEditingBouwkundigRow({
-      ...newRow,
-      flag: (data.installations as any)?.flags?.[`bouwkundig_${bouwkundigRows.length}`]
-    });
-    setEditingBouwkundigIndex(newIdx);
-    setIsBouwkundigModalOpen(true);
+    }];
+    onChange('bouwkundigRows', nextRows);
+    setEditingDakRowIdx(newIdx);
   };
 
-  const handleEditGevelClick = (idx: number, rowGevel?: string) => {
-    setEditingBouwkundigRow({
-      ...bouwkundigRows[idx],
-      flag: (data.installations as any)?.flags?.[`bouwkundig_${idx}`]
+  const handleEditGevelClick = (idx: number, rowGevel: string) => {
+    const links: Record<string, boolean> = {};
+    const currentKozijnen = data.kozijnen || [];
+    currentKozijnen.forEach(k => {
+      links[k.id] = !!(rowGevel && k.gevel && k.gevel.split(',').map(s => s.trim()).includes(rowGevel));
     });
-    setEditingBouwkundigIndex(idx);
-    setIsBouwkundigModalOpen(true);
+    setTempKozijnLinks(links);
+    setEditingGevelRowIdx(idx);
   };
 
   const handleEditVloerClick = (idx: number) => {
-    setEditingBouwkundigRow({
-      ...bouwkundigRows[idx],
-      flag: (data.installations as any)?.flags?.[`bouwkundig_${idx}`]
-    });
-    setEditingBouwkundigIndex(idx);
-    setIsBouwkundigModalOpen(true);
+    setEditingVloerRowIdx(idx);
   };
 
   const handleEditDakClick = (idx: number) => {
-    setEditingBouwkundigRow({
-      ...bouwkundigRows[idx],
-      flag: (data.installations as any)?.flags?.[`bouwkundig_${idx}`]
-    });
-    setEditingBouwkundigIndex(idx);
-    setIsBouwkundigModalOpen(true);
+    setEditingDakRowIdx(idx);
   };
 
   const handleCopyBouwkundigRow = (idx: number) => {
@@ -409,27 +366,12 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
       updatedGevel = getUniqueCopyName(rowToCopy.gevel, bouwkundigRows.map(r => r.gevel), ' Kopie');
     }
 
-    let nextConstructieId = rowToCopy.constructieId;
-    if (rowToCopy.constructieId && onConstructieChange) {
-      const linkedC = constructies.find(c => c.id === rowToCopy.constructieId);
-      if (linkedC) {
-        const newCId = `c-copy-${Date.now()}`;
-        const duplicatedC = {
-          ...linkedC,
-          id: newCId,
-          naam: getUniqueCopyName(linkedC.naam, constructies.map(c => c.naam), ' Kopie'),
-          photos: linkedC.photos ? [...linkedC.photos] : undefined
-        };
-        nextConstructieId = newCId;
-        onConstructieChange([...constructies, duplicatedC]);
-      }
-    }
-
     newRows.splice(idx + 1, 0, {
       ...rowToCopy,
+      id: undefined,
       naam: uniqueName,
       gevel: updatedGevel,
-      constructieId: nextConstructieId
+      constructieId: rowToCopy.constructieId
     });
     onChange('bouwkundigRows', newRows);
   };
@@ -444,12 +386,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
     onChange('bouwkundigRows', nextRows);
   };
 
-  const overstekRows = data.overstekRows || [
-    { folder: '1520 + 1920', revit: '1520-1', type: 'NLS', kozijnId: 'k1', constructieId: 'c4', kozijnArea: '0.00', gevel: 'Achtergevel', hbdiff: '2.172', hbdist: '6.026', hb: '0.360', bbaf: '5.408', bbbr: '2.660', bb: '2.033', hodiff: '', hodist: '', ho: '', conclusion: 'Overige belemmering', zonwering: 'Geen zonwering' }
-  ];
+  const overstekRows = data.overstekRows || [];
 
   const handleAddOverstekRow = () => {
     const nextRows = [...overstekRows, {
+      id: `o-${Date.now()}`,
       folder: '', revit: '', type: '', kozijnId: '', constructieId: '', kozijnArea: '0.00', gevel: 'Voorgevel', hbdiff: '', hbdist: '', hb: '', bbaf: '', bbbr: '', bb: '', hodiff: '', hodist: '', ho: '', conclusion: 'Automatisch', zonwering: 'Geen zonwering'
     }];
     onChange('overstekRows', nextRows);
@@ -459,7 +400,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
   const handleCopyOverstekRow = (idx: number) => {
     const rowToCopy = overstekRows[idx];
     const newRows = [...overstekRows];
-    newRows.splice(idx + 1, 0, { ...rowToCopy });
+    newRows.splice(idx + 1, 0, { ...rowToCopy, id: `o-${Date.now()}` });
     onChange('overstekRows', newRows);
   };
 
@@ -514,116 +455,8 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
     return constructies.filter(c => c.type === type);
   };
 
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files;
-    if (!files || files.length === 0 || !globalUploadContext) return;
-
-    const compressImage = (base64Str: string): Promise<string> => {
-      return new Promise((resolve) => {
-        const img = new window.Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 1024;
-          const MAX_HEIGHT = 1024;
-          let width = img.width;
-          let height = img.height;
-
-          if (width > height) {
-            if (width > MAX_WIDTH) {
-              height *= MAX_WIDTH / width;
-              width = MAX_WIDTH;
-            }
-          } else {
-            if (height > MAX_HEIGHT) {
-              width *= MAX_HEIGHT / height;
-              height = MAX_HEIGHT;
-            }
-          }
-
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(img, 0, 0, width, height);
-            resolve(canvas.toDataURL('image/jpeg', 0.7));
-          } else {
-            resolve(base64Str);
-          }
-        };
-        img.onerror = () => resolve(base64Str);
-        img.src = base64Str;
-      });
-    };
-
-    const filePromises = Array.from(files).map(file => {
-      return new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = async (e) => {
-          let dataUrl = e.target?.result as string;
-          if (file.type.startsWith('image/')) {
-            try {
-              dataUrl = await compressImage(dataUrl);
-            } catch (err) {
-              console.error('Image compression failed:', err);
-            }
-          }
-          resolve(dataUrl);
-        };
-        reader.readAsDataURL(file);
-      });
-    });
-
-    Promise.all(filePromises).then(newPhotoUrls => {
-      const { type, idx } = globalUploadContext;
-      
-      if (type === 'kozijn') {
-        const rowToUpdate = kozijnenLibrary[idx];
-        if (!rowToUpdate) return;
-        const currentPhotos = rowToUpdate.photos || (rowToUpdate.photoUrl ? [rowToUpdate.photoUrl] : []);
-        const nextPhotos = [...currentPhotos, ...newPhotoUrls];
-        const updatedRow = { ...rowToUpdate, photos: nextPhotos, photoUrl: nextPhotos[0] || null };
-        const nextRows = kozijnenLibrary.map((r, i) => i === idx ? updatedRow : r);
-        onChange('kozijnenLibrary', nextRows);
-        
-        const list = data.kozijnen || [];
-        const updatedKozijnen = list.map((kItem: any) => {
-          if ((kItem.id && kItem.id === rowToUpdate.id) || (kItem.naam && kItem.naam === rowToUpdate.naam)) {
-            return {
-              ...kItem,
-              photos: nextPhotos,
-              photoUrl: nextPhotos[0] || null
-            };
-          }
-          return kItem;
-        });
-        if (updatedKozijnen.length > 0) {
-          onChange('kozijnen', updatedKozijnen as any);
-        }
-      } else if (type === 'direct') {
-        const rowToUpdate = currentBouwkundigRows[idx];
-        if (!rowToUpdate) return;
-        const originalIdx = bouwkundigRows.indexOf(rowToUpdate);
-        if (originalIdx !== -1) {
-          const currentPhotos = rowToUpdate.photos || (rowToUpdate.photoUrl ? [rowToUpdate.photoUrl] : []);
-          const nextPhotos = [...currentPhotos, ...newPhotoUrls];
-          const updatedRow = { ...rowToUpdate, photos: nextPhotos, photoUrl: nextPhotos[0] || null };
-          const nextRows = bouwkundigRows.map((r, i) => i === originalIdx ? updatedRow : r);
-          onChange('bouwkundigRows', nextRows);
-        }
-      } else if (type === 'gevel' || type === 'vloer' || type === 'dak') {
-        const rowToUpdate = bouwkundigRows[idx];
-        if (!rowToUpdate) return;
-        const currentPhotos = rowToUpdate.photos || (rowToUpdate.photoUrl ? [rowToUpdate.photoUrl] : []);
-        const nextPhotos = [...currentPhotos, ...newPhotoUrls];
-        const updatedRow = { ...rowToUpdate, photos: nextPhotos, photoUrl: nextPhotos[0] || null };
-        const nextRows = bouwkundigRows.map((r, i) => i === idx ? updatedRow : r);
-        onChange('bouwkundigRows', nextRows);
-      }
-    }).catch(err => console.error(err));
-  };
-
   return (
-    <div className="flex flex-col md:flex-row gap-4 animate-in fade-in slide-in-from-bottom-4 duration-500 h-full overflow-hidden w-full max-w-7xl">
+    <div className="flex flex-col md:flex-row gap-4 animate-in fade-in slide-in-from-bottom-4 duration-500 min-h-[calc(100vh-var(--app-topbar-height))] w-full">
       {/* 1. Sidebar Navigator */}
       {!isBouwkundigView && activeTab !== 'overstek' && (
         <div className="w-full md:w-52 shrink-0 flex flex-col bg-white border border-outline-variant/10 rounded-2xl shadow-sm overflow-hidden h-fit">
@@ -662,7 +495,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
       )}
 
       {/* 2. Main Area */}
-      <div className="flex-1 flex flex-col gap-4 min-w-0 h-full">
+      <div className="flex-1 flex flex-col gap-4 min-w-0">
         {forcedTab === 'overstek' && (
           <div className="pb-2">
             <h1 className="text-3xl font-black text-on-background tracking-tight">{t('nav.overstek')}</h1>
@@ -828,7 +661,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
 
           <div className="flex-1 bg-white border border-outline-variant/10 rounded-2xl shadow-sm flex flex-col overflow-hidden w-full">
             {isBouwkundigView && (
-              <div className="flex flex-col flex-1 w-full overflow-hidden">
+              <div className="flex flex-col w-full">
                 <div className="p-4 border-b border-outline-variant/10 flex items-center justify-between bg-gray-50 shrink-0">
                   <div className="flex items-center gap-2">
                     {!forcedTab && (
@@ -865,11 +698,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                   </button>
                 </div>
 
-                <div className="overflow-auto flex-1 w-full">
+                <div className="overflow-x-auto w-full">
                   {activeTab === 'bouwkundig-gevel' && (
-                    <DataTable minWidth="1000px">
-                      <DataTable.Head>
-                        <DataTable.Row className="bg-gray-50 border-b border-outline-variant/10">
+                    <table className="w-full min-w-[1000px] text-left border-collapse border-spacing-0">
+                      <thead>
+                        <tr className="bg-gray-50 border-b border-outline-variant/10">
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 bg-gray-50 uppercase tracking-wider">Naam</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('kozijn.constructie')}</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('structural.facade')}</th>
@@ -882,9 +715,9 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-20 text-center uppercase tracking-wider">{t('structural.photo')}</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-24 text-center uppercase tracking-wider">{t('structural.flagStatus') || 'FLAG / STATUS'}</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-16 text-center uppercase tracking-wider">{t('structural.action')}</th>
-                        </DataTable.Row>
-                      </DataTable.Head>
-                      <DataTable.Body>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-outline-variant/5">
                         {currentBouwkundigRows.map((row, idx) => {
                           const originalIdx = bouwkundigRows.indexOf(row);
                           const linkedConstructie = constructies.find(c => c.id === row.constructieId);
@@ -915,15 +748,9 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                               <td className="px-4 py-3.5 text-right font-semibold text-on-surface-variant">{row.hoogte || '-'}</td>
                               <td className="px-4 py-3.5 text-right font-semibold text-on-surface-variant font-mono">{row.oppervlakte ? `${parseFloat(row.oppervlakte).toFixed(2)} m²` : '0.00 m²'}</td>
                               <td className="px-4 py-3.5 font-semibold text-on-surface-variant">
-                                {(() => {
-                                  const rowTargets = [row.naam, row.gevel, row.id].filter(Boolean).map((s: string) => s.trim().toLowerCase());
-                                  const linked = kozijnen.filter(k => {
-                                    if (!k.gevel) return false;
-                                    const linkedTo = k.gevel.split(',').map((s: string) => s.trim().toLowerCase());
-                                    return rowTargets.some(t => linkedTo.includes(t));
-                                  });
-                                  return linked.length > 0 ? linked.map(k => k.naam).filter(Boolean).join(', ') : <span className="text-on-surface-variant/30 italic">—</span>;
-                                })()}
+                                {row.gevel && kozijnen.filter(k => k.gevel && k.gevel.split(',').map(s => s.trim()).includes(row.gevel)).length > 0
+                                  ? kozijnen.filter(k => k.gevel && k.gevel.split(',').map(s => s.trim()).includes(row.gevel)).map(k => k.naam).filter(Boolean).join(', ')
+                                  : <span className="text-on-surface-variant/30 italic">—</span>}
                               </td>
                               <td className="px-4 py-3.5 text-center bg-white group-hover:bg-primary/5 w-20">
                                 <div className="flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
@@ -956,14 +783,14 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                     return (
                                       <button
                                         type="button"
+                                        className="flex flex-col items-center justify-center gap-1 cursor-pointer bg-transparent border-none w-full"
                                         onClick={() => {
-                                          setGlobalUploadContext({ type: 'direct', idx });
+                                          setGlobalUploadContext({ idx, type: 'bouwkundig' });
                                           setGlobalPhotoModalOpen(true);
                                         }}
-                                        className="flex flex-col items-center gap-1 cursor-pointer group/upload"
                                       >
-                                        <Camera size={14} className="text-on-surface-variant/40 group-hover/upload:text-primary transition-colors" />
-                                        <span className="text-[8px] font-black uppercase text-on-surface-variant/40 group-hover/upload:text-primary tracking-wider transition-colors">
+                                        <Camera size={14} className="text-on-surface-variant/40 hover:text-primary transition-colors" />
+                                        <span className="text-[8px] font-black uppercase text-on-surface-variant/40 hover:text-primary tracking-wider transition-colors">
                                           Upload
                                         </span>
                                       </button>
@@ -972,10 +799,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                 </div>
                               </td>
                               <td className="px-4 py-3.5 text-center" onClick={e => e.stopPropagation()}>
-                                <div className="flex items-center justify-center gap-1.5">
-                                  <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
-                                    SYS
-                                  </span>
+                                <div className="flex justify-center">
                                   <AppFlagPicker
                                     value={flags[`bouwkundig_${originalIdx}`]}
                                     onChange={(val) => toggleFlag(`bouwkundig_${originalIdx}`, val)}
@@ -1006,17 +830,16 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                             </tr>
                           );
                         })}
-                      </DataTable.Body>
-                    </DataTable>
+                      </tbody>
+                    </table>
                   )}
 
                   {activeTab === 'bouwkundig-vloer' && (
-                    <DataTable minWidth="1000px">
-                      <DataTable.Head>
-                        <DataTable.Row className="bg-gray-50 border-b border-outline-variant/10">
+                    <table className="w-full min-w-[1000px] text-left border-collapse border-spacing-0">
+                      <thead>
+                        <tr className="bg-gray-50 border-b border-outline-variant/10">
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 bg-gray-50 uppercase tracking-wider">Naam</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('kozijn.constructie')}</th>
-                          <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider">Rc Waarde</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('geometry.adjacentTo')}</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 text-right uppercase tracking-wider">{t('kozijn.width')}</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 text-right uppercase tracking-wider">{t('kozijn.height')}</th>
@@ -1025,9 +848,9 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-20 text-center uppercase tracking-wider">{t('structural.photo')}</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-24 text-center uppercase tracking-wider">{t('structural.flagStatus') || 'FLAG / STATUS'}</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-16 text-center uppercase tracking-wider">{t('structural.action')}</th>
-                        </DataTable.Row>
-                      </DataTable.Head>
-                      <DataTable.Body>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-outline-variant/5">
                         {currentBouwkundigRows.map((row, idx) => {
                           const originalIdx = bouwkundigRows.indexOf(row);
                           const linkedConstructie = constructies.find(c => c.id === row.constructieId);
@@ -1044,9 +867,6 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                 {linkedConstructie?.naam || (
                                   <span className="text-on-surface-variant/40 italic font-bold">Geen constructie gekoppeld</span>
                                 )}
-                              </td>
-                              <td className="px-4 py-3.5 font-semibold text-on-surface-variant font-mono">
-                                {row.rc || linkedConstructie?.rc || '-'}
                               </td>
                               <td className="px-4 py-3.5 font-semibold text-on-surface-variant">
                                 {row.grenstAan || '-'}
@@ -1088,14 +908,14 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                     return (
                                       <button
                                         type="button"
+                                        className="flex flex-col items-center justify-center gap-1 cursor-pointer bg-transparent border-none w-full"
                                         onClick={() => {
-                                          setGlobalUploadContext({ type: 'direct', idx });
+                                          setGlobalUploadContext({ idx, type: 'bouwkundig' });
                                           setGlobalPhotoModalOpen(true);
                                         }}
-                                        className="flex flex-col items-center gap-1 cursor-pointer group/upload"
                                       >
-                                        <Camera size={14} className="text-on-surface-variant/40 group-hover/upload:text-primary transition-colors" />
-                                        <span className="text-[8px] font-black uppercase text-on-surface-variant/40 group-hover/upload:text-primary tracking-wider transition-colors">
+                                        <Camera size={14} className="text-on-surface-variant/40 hover:text-primary transition-colors" />
+                                        <span className="text-[8px] font-black uppercase text-on-surface-variant/40 hover:text-primary tracking-wider transition-colors">
                                           Upload
                                         </span>
                                       </button>
@@ -1104,10 +924,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                 </div>
                               </td>
                               <td className="px-4 py-3.5 text-center" onClick={e => e.stopPropagation()}>
-                                <div className="flex items-center justify-center gap-1.5">
-                                  <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
-                                    SYS
-                                  </span>
+                                <div className="flex justify-center">
                                   <AppFlagPicker
                                     value={flags[`bouwkundig_${originalIdx}`]}
                                     onChange={(val) => toggleFlag(`bouwkundig_${originalIdx}`, val)}
@@ -1138,14 +955,14 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                             </tr>
                           );
                         })}
-                      </DataTable.Body>
-                    </DataTable>
+                      </tbody>
+                    </table>
                   )}
 
                   {activeTab === 'bouwkundig-dak' && (
-                    <DataTable minWidth="1000px">
-                      <DataTable.Head>
-                        <DataTable.Row className="bg-gray-50 border-b border-outline-variant/10">
+                    <table className="w-full min-w-[1000px] text-left border-collapse border-spacing-0">
+                      <thead>
+                        <tr className="bg-gray-50 border-b border-outline-variant/10">
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 bg-gray-50 uppercase tracking-wider">Naam</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('kozijn.constructie')}</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('structural.orientation')}</th>
@@ -1158,9 +975,9 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-20 text-center uppercase tracking-wider">{t('structural.photo')}</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-24 text-center uppercase tracking-wider">{t('structural.flagStatus') || 'FLAG / STATUS'}</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-16 text-center uppercase tracking-wider">{t('structural.action')}</th>
-                        </DataTable.Row>
-                      </DataTable.Head>
-                      <DataTable.Body>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-outline-variant/5">
                         {currentBouwkundigRows.map((row, idx) => {
                           const originalIdx = bouwkundigRows.indexOf(row);
                           const linkedConstructie = constructies.find(c => c.id === row.constructieId);
@@ -1191,15 +1008,9 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                 {row.hellingshoek ? `${row.hellingshoek}°` : '0°'}
                               </td>
                               <td className="px-4 py-3.5 font-semibold text-on-surface-variant">
-                                {(() => {
-                                  const rowTargets = [row.naam, row.gevel, row.id].filter(Boolean).map((s: string) => s.trim().toLowerCase());
-                                  const linked = kozijnen.filter(k => {
-                                    if (!k.gevel) return false;
-                                    const linkedTo = k.gevel.split(',').map((s: string) => s.trim().toLowerCase());
-                                    return rowTargets.some(t => linkedTo.includes(t));
-                                  });
-                                  return linked.length > 0 ? linked.map(k => k.naam).filter(Boolean).join(', ') : <span className="text-on-surface-variant/30 italic">—</span>;
-                                })()}
+                                {row.naam && kozijnen.filter(k => k.gevel && k.gevel.split(',').map(s => s.trim()).includes(row.naam)).length > 0
+                                  ? kozijnen.filter(k => k.gevel && k.gevel.split(',').map(s => s.trim()).includes(row.naam)).map(k => k.naam).filter(Boolean).join(', ')
+                                  : <span className="text-on-surface-variant/30 italic">—</span>}
                               </td>
                               <td className="px-4 py-3.5 text-center bg-white group-hover:bg-primary/5 w-20">
                                 <div className="flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
@@ -1232,14 +1043,14 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                     return (
                                       <button
                                         type="button"
+                                        className="flex flex-col items-center justify-center gap-1 cursor-pointer bg-transparent border-none w-full"
                                         onClick={() => {
-                                          setGlobalUploadContext({ type: 'direct', idx });
+                                          setGlobalUploadContext({ idx, type: 'bouwkundig' });
                                           setGlobalPhotoModalOpen(true);
                                         }}
-                                        className="flex flex-col items-center gap-1 cursor-pointer group/upload"
                                       >
-                                        <Camera size={14} className="text-on-surface-variant/40 group-hover/upload:text-primary transition-colors" />
-                                        <span className="text-[8px] font-black uppercase text-on-surface-variant/40 group-hover/upload:text-primary tracking-wider transition-colors">
+                                        <Camera size={14} className="text-on-surface-variant/40 hover:text-primary transition-colors" />
+                                        <span className="text-[8px] font-black uppercase text-on-surface-variant/40 hover:text-primary tracking-wider transition-colors">
                                           Upload
                                         </span>
                                       </button>
@@ -1248,10 +1059,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                 </div>
                               </td>
                               <td className="px-4 py-3.5 text-center" onClick={e => e.stopPropagation()}>
-                                <div className="flex items-center justify-center gap-1.5">
-                                  <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
-                                    SYS
-                                  </span>
+                                <div className="flex justify-center">
                                   <AppFlagPicker
                                     value={flags[`bouwkundig_${originalIdx}`]}
                                     onChange={(val) => toggleFlag(`bouwkundig_${originalIdx}`, val)}
@@ -1282,14 +1090,14 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                             </tr>
                           );
                         })}
-                      </DataTable.Body>
-                    </DataTable>
+                      </tbody>
+                    </table>
                   )}
 
                   {activeTab === 'bouwkundig' && (
-                    <DataTable minWidth="1000px">
-                      <DataTable.Head>
-                        <DataTable.Row className="bg-gray-50 border-b border-outline-variant/10">
+                    <table className="w-full min-w-[1000px] text-left border-collapse border-spacing-0">
+                      <thead>
+                        <tr className="bg-gray-50 border-b border-outline-variant/10">
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 bg-gray-50 uppercase tracking-wider">Naam</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('kozijn.constructie')}</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider">Isolatie</th>
@@ -1299,9 +1107,9 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-20 text-center uppercase tracking-wider">{t('structural.photo')}</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-24 text-center uppercase tracking-wider">{t('structural.flagStatus') || 'FLAG / STATUS'}</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-16 text-center uppercase tracking-wider">{t('structural.action')}</th>
-                        </DataTable.Row>
-                      </DataTable.Head>
-                      <DataTable.Body>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-outline-variant/5">
                         {currentBouwkundigRows.map((row, idx) => {
                           const originalIdx = bouwkundigRows.indexOf(row);
                           const linkedConstructie = constructies.find(c => c.id === row.constructieId);
@@ -1366,14 +1174,14 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                     return (
                                       <button
                                         type="button"
+                                        className="flex flex-col items-center justify-center gap-1 cursor-pointer bg-transparent border-none w-full"
                                         onClick={() => {
-                                          setGlobalUploadContext({ type: 'direct', idx });
+                                          setGlobalUploadContext({ idx, type: 'bouwkundig' });
                                           setGlobalPhotoModalOpen(true);
                                         }}
-                                        className="flex flex-col items-center gap-1 cursor-pointer group/upload"
                                       >
-                                        <Camera size={14} className="text-on-surface-variant/40 group-hover/upload:text-primary transition-colors" />
-                                        <span className="text-[8px] font-black uppercase text-on-surface-variant/40 group-hover/upload:text-primary tracking-wider transition-colors">
+                                        <Camera size={14} className="text-on-surface-variant/40 hover:text-primary transition-colors" />
+                                        <span className="text-[8px] font-black uppercase text-on-surface-variant/40 hover:text-primary tracking-wider transition-colors">
                                           Upload
                                         </span>
                                       </button>
@@ -1382,10 +1190,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                 </div>
                               </td>
                               <td className="px-4 py-3.5 text-center" onClick={e => e.stopPropagation()}>
-                                <div className="flex items-center justify-center gap-1.5">
-                                  <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
-                                    SYS
-                                  </span>
+                                <div className="flex justify-center">
                                   <AppFlagPicker
                                     value={flags[`bouwkundig_${originalIdx}`]}
                                     onChange={(val) => toggleFlag(`bouwkundig_${originalIdx}`, val)}
@@ -1424,15 +1229,15 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                             </tr>
                           );
                         })}
-                      </DataTable.Body>
-                    </DataTable>
+                      </tbody>
+                    </table>
                   )}
                 </div>
               </div>
             )}
 
             {activeTab === 'overstek' && (
-              <div className="flex flex-col flex-1 w-full overflow-hidden">
+              <div className="flex flex-col w-full overflow-hidden">
                 <div className="p-4 flex items-center justify-end bg-white shrink-0">
                   <button
                     type="button"
@@ -1442,10 +1247,10 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                     <Plus size={14} /> {t('overstek.addDetail')}
                   </button>
                 </div>
-                <div className="overflow-auto flex-1 w-full">
-                  <DataTable minWidth="1400px">
-                    <DataTable.Head>
-                      <DataTable.Row className="bg-gray-50 border-b border-outline-variant/10">
+                <div className="overflow-x-auto w-full">
+                  <table className="w-full min-w-[1400px] text-left border-collapse border-spacing-0">
+                    <thead>
+                      <tr className="bg-gray-50 border-b border-outline-variant/10">
                         <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider bg-gray-50">{t('overstek.selectGevel')}</th>
                         <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('overstek.kozijn')}</th>
                         <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider text-right">{t('overstek.hbDiff')}</th>
@@ -1461,9 +1266,9 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                         <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 uppercase tracking-wider">{t('overstek.zonweringTitle')}</th>
                         <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-24 text-center uppercase tracking-wider">{t('structural.flagStatus') || 'FLAG / STATUS'}</th>
                         <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-16 text-center uppercase tracking-wider bg-white">{t('structural.action')}</th>
-                      </DataTable.Row>
-                    </DataTable.Head>
-                    <DataTable.Body>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-outline-variant/5">
                       {overstekRows.map((row, idx) => {
                         const linkedKozijn = kozijnen.find(k => k.id === row.kozijnId);
                         const translatedGevel = row.gevel === 'Voorgevel' ? t('kozijn.options.location.voor') + 'gevel' :
@@ -1496,13 +1301,14 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                             <td className="px-4 py-3.5 font-semibold text-on-surface-variant">{row.zonwering ? translateOverstekOption(row.zonwering, t) : '-'}</td>
 
                             <td className="px-4 py-3.5 text-center" onClick={e => e.stopPropagation()}>
-                              <div className="flex items-center justify-center gap-1.5">
-                                  <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
-                                    SYS
-                                  </span>
-                                  <AppFlagPicker
-                                  value={flags[`overstek_${idx}`]}
-                                  onChange={(val) => toggleFlag(`overstek_${idx}`, val)}
+                              <div className="flex justify-center">
+                                <AppFlagPicker
+                                  value={row.field_flags || flags[`overstek_${idx}`]}
+                                  onChange={(val) => {
+                                    const nextRows = overstekRows.map((r, i) => i === idx ? { ...r, field_flags: val || undefined } : r);
+                                    onChange('overstekRows', nextRows);
+                                    toggleFlag(`overstek_${idx}`, val);
+                                  }}
                                   size="sm"
                                 />
                               </div>
@@ -1516,14 +1322,14 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                           </tr>
                         );
                       })}
-                    </DataTable.Body>
-                  </DataTable>
+                    </tbody>
+                  </table>
                 </div>
               </div>
             )}
 
             {activeTab === 'library' && (
-              <div className="flex flex-col flex-1 w-full overflow-hidden">
+              <div className="flex flex-col w-full">
                 <div className="p-4 border-b border-outline-variant/10 flex items-center justify-between bg-gray-50 shrink-0">
                   <div className="flex items-center gap-2">
                     <span className="text-primary font-black text-xs font-mono bg-primary/10 px-1.5 py-0.5 rounded-md">L.</span>
@@ -1537,11 +1343,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                     <Plus size={14} /> Add Kozijn Definition
                   </button>
                 </div>
-                <div className="p-4 overflow-auto flex-1 w-full">
-                  <div className="border border-outline-variant/10 rounded-2xl overflow-hidden flex flex-col">
-                    <DataTable minWidth="1000px" className="text-xs">
-                      <DataTable.Head>
-                        <DataTable.Row className="bg-gray-50 border-b border-outline-variant/10">
+                <div className="p-4 overflow-x-auto w-full">
+                  <div className="overflow-hidden border border-outline-variant/10 rounded-2xl overflow-x-auto">
+                    <table className="w-full min-w-[1000px] text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-gray-50 border-b border-outline-variant/10">
                           <th className="px-4 py-3 text-on-surface-variant/50 font-black uppercase tracking-wider">Naam</th>
                           <th className="px-4 py-3 text-on-surface-variant/50 font-black uppercase tracking-wider">Width (mm)</th>
                           <th className="px-4 py-3 text-on-surface-variant/50 font-black uppercase tracking-wider">Height (mm)</th>
@@ -1550,11 +1356,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-20 text-center uppercase tracking-wider">Photo</th>
                           <th className="px-4 py-3 text-[10px] font-black text-on-surface-variant/60 w-24 text-center uppercase tracking-wider">{t('structural.flagStatus') || 'FLAG / STATUS'}</th>
                           <th className="px-4 py-3 text-on-surface-variant/50 font-black uppercase tracking-wider text-right">Action</th>
-                        </DataTable.Row>
-                      </DataTable.Head>
-                      <DataTable.Body>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-outline-variant/5">
                         {kozijnenLibrary.map((kz, iIdx) => (
-                          <DataTable.Row key={kz.id} className="hover:bg-primary/5 transition-colors font-semibold text-xs select-none">
+                          <tr key={kz.id} className="hover:bg-primary/5 transition-colors font-semibold text-xs select-none">
                             <td className="px-4 py-3">
                               <input
                                 className="w-full bg-transparent border-none focus:ring-0 text-on-surface-variant/80 p-0 font-bold"
@@ -1600,7 +1406,10 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                               <input
                                 className="w-full bg-transparent border-none focus:ring-0 text-right p-0 font-bold"
                                 value={kz.area || ''}
-                                readOnly
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  onChange('kozijnenLibrary', kozijnenLibrary.map(item => item.id === kz.id ? { ...item, area: val } : item));
+                                }}
                               />
                             </td>
                             <td className="px-4 py-3">
@@ -1614,16 +1423,14 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                 <option>Aluminium</option>
                                 <option>Staal</option>
                                 <option>Onbekend</option>
-                                  </select>
+                              </select>
                             </td>
                             <td className="px-4 py-3 text-center">
                               {(() => {
-                                const linkedItems = (data.kozijnen || []).filter((kItem: any) => (kItem.id && kItem.id === kz.id) || (kItem.naam && kItem.naam === kz.naam));
                                 const allPhotos = [
                                   ...((kz as any).photos || []),
-                                  ...((kz as any).photoUrl ? [(kz as any).photoUrl] : []),
-                                  ...linkedItems.flatMap((kItem: any) => [...(kItem.photos || []), ...(kItem.photoUrl ? [kItem.photoUrl] : [])])
-                                ].filter((p, i, arr) => p && arr.indexOf(p) === i);
+                                  ...((kz as any).photoUrl ? [(kz as any).photoUrl] : [])
+                                ].filter((p, i, arr) => arr.indexOf(p) === i);
 
                                 if (allPhotos.length > 0) {
                                   return (
@@ -1648,14 +1455,14 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                 return (
                                   <button
                                     type="button"
+                                    className="flex flex-col items-center justify-center gap-1 cursor-pointer bg-transparent border-none w-full"
                                     onClick={() => {
-                                      setGlobalUploadContext({ type: 'kozijn', idx: iIdx });
+                                      setGlobalUploadContext({ idx: iIdx, type: 'kozijn' });
                                       setGlobalPhotoModalOpen(true);
                                     }}
-                                    className="flex flex-col items-center justify-center gap-1 cursor-pointer group/upload h-8"
                                   >
-                                    <Camera size={14} className="text-on-surface-variant/40 group-hover/upload:text-primary transition-colors" />
-                                    <span className="text-[8px] font-black uppercase text-on-surface-variant/40 group-hover/upload:text-primary tracking-wider transition-colors">
+                                    <Camera size={14} className="text-on-surface-variant/40 hover:text-primary transition-colors" />
+                                    <span className="text-[8px] font-black uppercase text-on-surface-variant/40 hover:text-primary tracking-wider transition-colors">
                                       Upload
                                     </span>
                                   </button>
@@ -1663,11 +1470,8 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                               })()}
                             </td>
                             <td className="px-4 py-3 text-center" onClick={e => e.stopPropagation()}>
-                              <div className="flex items-center justify-center gap-1.5">
-                                  <span className="text-[9px] font-black text-neutral-500 tracking-wider leading-none">
-                                    SYS
-                                  </span>
-                                  <AppFlagPicker
+                              <div className="flex justify-center">
+                                <AppFlagPicker
                                   value={flags[`library_${kz.id}`]}
                                   onChange={(val) => toggleFlag(`library_${kz.id}`, val)}
                                   size="sm"
@@ -1683,10 +1487,10 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                 <Trash2 size={14} />
                               </button>
                             </td>
-                          </DataTable.Row>
+                          </tr>
                         ))}
-                      </DataTable.Body>
-                    </DataTable>
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               </div>
@@ -1695,26 +1499,19 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
         </div>
       </div>
 
-      {false && (
-      <>
       {/* Gevel Row Editing Modal */}
       {editingGevelRowIdx !== null && (() => {
-        const editingRow = bouwkundigRows[editingGevelRowIdx as number];
+        const editingRow = bouwkundigRows[editingGevelRowIdx];
         if (!editingRow) return null;
 
         const updateField = (field: string, value: any) => {
           const nextRows = bouwkundigRows.map((r, i) => {
             if (i !== editingGevelRowIdx) return r;
             let nextRow = { ...r, [field]: value };
-            if (field === 'oppervlakte') {
-              nextRow.breedte = '';
-              nextRow.hoogte = '';
-            } else if (field === 'breedte' || field === 'hoogte') {
+            if (field === 'breedte' || field === 'hoogte') {
               const w = parseFloat(field === 'breedte' ? value : (r.breedte || '0')) || 0;
               const h = parseFloat(field === 'hoogte' ? value : (r.hoogte || '0')) || 0;
-              if (w > 0 && h > 0) {
-                nextRow.oppervlakte = (w * h).toFixed(2);
-              }
+              nextRow.oppervlakte = w > 0 && h > 0 ? (w * h).toFixed(2) : '';
             }
             return nextRow;
           });
@@ -1740,21 +1537,15 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
             const currentKozijnen = data.kozijnen || [];
             const updatedKozijnen = currentKozijnen.map(k => {
               const currentGevels = k.gevel ? k.gevel.split(',').map(s => s.trim()).filter(Boolean) : [];
-              const targets = [editingRow.naam, editingRow.gevel, editingRow.id].filter(Boolean).map(s => s.trim().toLowerCase());
-              const wasLinked = Boolean(targets.some(t => currentGevels.some(g => g.trim().toLowerCase() === t)));
+              const wasLinked = currentGevels.includes(editingRow.gevel);
               const shouldBeLinked = tempKozijnLinks[k.id] !== undefined
                 ? tempKozijnLinks[k.id]
                 : wasLinked;
 
               if (shouldBeLinked && !wasLinked) {
-                const target = editingRow.naam || editingRow.gevel || editingRow.id;
-                if (target && !currentGevels.some(g => g.trim().toLowerCase() === target.trim().toLowerCase())) {
-                  currentGevels.push(target);
-                }
-                return { ...k, gevel: currentGevels.join(', ') };
+                return { ...k, gevel: [...currentGevels, editingRow.gevel].join(', ') };
               } else if (!shouldBeLinked && wasLinked) {
-                let newGevels = currentGevels.filter(g => !targets.includes(g.trim().toLowerCase()));
-                return { ...k, gevel: newGevels.join(', ') };
+                return { ...k, gevel: currentGevels.filter(g => g !== editingRow.gevel).join(', ') };
               }
               return k;
             });
@@ -1889,13 +1680,16 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                 </div>
 
                 <div className="space-y-1">
-                  <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider text-nowrap overflow-hidden text-ellipsis" title={t('kozijn.area') || 'Oppervlakte (m²)'}>{t('kozijn.area') || 'Oppervlakte (m²)'}</label>
+                  <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider text-nowrap overflow-hidden text-ellipsis" title={t('kozijn.areaAutoCalculated') || 'Oppervlakte (m²) — auto berekend'}>{t('kozijn.areaAutoCalculated') || 'Oppervlakte (m²) — auto berekend'}</label>
                   <input
-                    type="number"
-                    step="0.01"
-                    className="input-field font-mono font-bold"
+                    type="text"
+                    className="input-field border border-outline-variant/15 text-on-background font-black font-mono text-center bg-white"
                     value={editingRow.oppervlakte || ''}
-                    onChange={(e) => updateField('oppervlakte', e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const nextRows = bouwkundigRows.map((r, i) => i === editingGevelRowIdx ? { ...r, oppervlakte: val } : r);
+                      onChange('bouwkundigRows', nextRows);
+                    }}
                     placeholder="0.00"
                   />
                 </div>
@@ -1918,9 +1712,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                     </span>
                   ) : (
                     kozijnen.map(k => {
-                      const linkedTo = k.gevel ? k.gevel.split(',').map((s: string) => s.trim().toLowerCase()) : [];
-                      const targets = [editingRow.naam, editingRow.gevel, editingRow.id].filter(Boolean).map(s => s.trim().toLowerCase());
-                      const isInitiallyLinked = Boolean(targets.some(t => linkedTo.includes(t)));
+                      const isInitiallyLinked = Boolean(k.gevel === editingRow.gevel || (k.gevel && k.gevel.split(',').map(s => s.trim()).includes(editingRow.gevel)));
                       const isChecked = tempKozijnLinks[k.id] !== undefined ? Boolean(tempKozijnLinks[k.id]) : isInitiallyLinked;
                       return (
                         <label key={k.id} className="flex items-start gap-2.5 text-xs font-bold text-on-surface-variant/80 cursor-pointer p-1 rounded-lg hover:bg-white transition-colors">
@@ -1960,12 +1752,44 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                           {t('structural.photo') || 'Foto'} {allPhotos.length > 0 ? `(${allPhotos.length})` : ''}
                         </label>
                         <div>
+                          <input
+                            type="file"
+                            id="modal-gevel-photo-upload-multi"
+                            className="hidden"
+                            accept="image/*"
+                            multiple
+                            onChange={(e) => {
+                              const files = Array.from(e.target.files || []);
+                              if (files.length === 0) return;
+
+                              let loaded = 0;
+                              const newPhotos: string[] = [];
+                              files.forEach((file) => {
+                                const reader = new FileReader();
+                                reader.onload = (re) => {
+                                  newPhotos.push(re.target?.result as string);
+                                  loaded++;
+                                  if (loaded === files.length) {
+                                    const currentPhotos = editingRow.photos || [];
+                                    if (editingRow.photoUrl && !currentPhotos.includes(editingRow.photoUrl)) currentPhotos.push(editingRow.photoUrl);
+                                    const merged = [...currentPhotos, ...newPhotos];
+                                    updateFields({ photos: merged, photoUrl: merged[0] });
+                                  }
+                                };
+                                reader.readAsDataURL(file);
+                              });
+                              e.target.value = '';
+                            }}
+                          />
                           <button
                             type="button"
                             className="flex items-center gap-1 px-2.5 py-1 bg-white border border-outline-variant/15 hover:border-primary/40 hover:bg-primary/5 text-on-surface-variant/70 hover:text-primary text-[10px] font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer shadow-xs active:scale-[0.98]"
                             onClick={() => {
-                              setGlobalUploadContext({ type: 'gevel', idx: editingGevelRowIdx! });
-                              setGlobalPhotoModalOpen(true);
+                              const originalIdx = bouwkundigRows.indexOf(editingRow);
+                              if (originalIdx !== -1) {
+                                setGlobalUploadContext({ idx: originalIdx, type: 'bouwkundig' });
+                                setGlobalPhotoModalOpen(true);
+                              }
                             }}
                           >
                             <Camera size={11} />
@@ -1978,8 +1802,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                         <div
                           className="border border-dashed border-outline-variant/30 rounded-xl p-6 flex flex-col items-center justify-center text-center bg-gray-50 hover:bg-gray-100/50 transition-colors cursor-pointer"
                           onClick={() => {
-                            setGlobalUploadContext({ type: 'gevel', idx: editingGevelRowIdx! });
-                            setGlobalPhotoModalOpen(true);
+                            const originalIdx = bouwkundigRows.indexOf(editingRow);
+                            if (originalIdx !== -1) {
+                              setGlobalUploadContext({ idx: originalIdx, type: 'bouwkundig' });
+                              setGlobalPhotoModalOpen(true);
+                            }
                           }}
                         >
                           <Camera size={22} className="text-on-surface-variant/30 mb-2" />
@@ -2006,7 +1833,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                     photoUrl: next[0] || undefined
                                   });
                                 }}
-                                className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-red-600 text-white rounded-md opacity-100 lg:opacity-0 lg:group-hover/photo:opacity-100 transition-all cursor-pointer"
+                                className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-red-600 text-white rounded-md opacity-100 transition-all cursor-pointer"
                                 title="Verwijder foto"
                               >
                                 <Trash2 size={10} />
@@ -2029,22 +1856,17 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
 
       {/* Vloer Row Editing Modal */}
       {editingVloerRowIdx !== null && (() => {
-        const editingRow = bouwkundigRows[editingVloerRowIdx as number];
+        const editingRow = bouwkundigRows[editingVloerRowIdx];
         if (!editingRow) return null;
 
         const updateField = (field: string, value: any) => {
           const nextRows = bouwkundigRows.map((r, i) => {
             if (i !== editingVloerRowIdx) return r;
             let nextRow = { ...r, [field]: value };
-            if (field === 'oppervlakte') {
-              nextRow.breedte = '';
-              nextRow.hoogte = '';
-            } else if (field === 'breedte' || field === 'hoogte') {
+            if (field === 'breedte' || field === 'hoogte') {
               const w = parseFloat(field === 'breedte' ? value : (r.breedte || '0')) || 0;
               const h = parseFloat(field === 'hoogte' ? value : (r.hoogte || '0')) || 0;
-              if (w > 0 && h > 0) {
-                nextRow.oppervlakte = (w * h).toFixed(2);
-              }
+              nextRow.oppervlakte = w > 0 && h > 0 ? (w * h).toFixed(2) : '';
             }
             return nextRow;
           });
@@ -2178,13 +2000,16 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                 </div>
 
                 <div className="space-y-1">
-                  <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider text-nowrap overflow-hidden text-ellipsis" title={t('kozijn.area') || 'Oppervlakte (m²)'}>{t('kozijn.area') || 'Oppervlakte (m²)'}</label>
+                  <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider text-nowrap overflow-hidden text-ellipsis" title={t('kozijn.areaAutoCalculated') || 'Oppervlakte (m²) — auto berekend'}>{t('kozijn.areaAutoCalculated') || 'Oppervlakte (m²) — auto berekend'}</label>
                   <input
-                    type="number"
-                    step="0.01"
-                    className="input-field font-mono font-bold"
+                    type="text"
+                    className="input-field border border-outline-variant/15 text-on-background font-black font-mono text-center bg-white"
                     value={editingRow.oppervlakte || ''}
-                    onChange={(e) => updateField('oppervlakte', e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const nextRows = bouwkundigRows.map((r, i) => i === editingVloerRowIdx ? { ...r, oppervlakte: val } : r);
+                      onChange('bouwkundigRows', nextRows);
+                    }}
                     placeholder="0.00"
                   />
                 </div>
@@ -2224,12 +2049,44 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                           {t('structural.photo') || 'Foto'} {allPhotos.length > 0 ? `(${allPhotos.length})` : ''}
                         </label>
                         <div>
+                          <input
+                            type="file"
+                            id="modal-vloer-photo-upload-multi"
+                            className="hidden"
+                            accept="image/*"
+                            multiple
+                            onChange={(e) => {
+                              const files = Array.from(e.target.files || []);
+                              if (files.length === 0) return;
+
+                              let loaded = 0;
+                              const newPhotos: string[] = [];
+                              files.forEach((file) => {
+                                const reader = new FileReader();
+                                reader.onload = (re) => {
+                                  newPhotos.push(re.target?.result as string);
+                                  loaded++;
+                                  if (loaded === files.length) {
+                                    const currentPhotos = editingRow.photos || [];
+                                    if (editingRow.photoUrl && !currentPhotos.includes(editingRow.photoUrl)) currentPhotos.push(editingRow.photoUrl);
+                                    const merged = [...currentPhotos, ...newPhotos];
+                                    updateFields({ photos: merged, photoUrl: merged[0] });
+                                  }
+                                };
+                                reader.readAsDataURL(file);
+                              });
+                              e.target.value = '';
+                            }}
+                          />
                           <button
                             type="button"
                             className="flex items-center gap-1 px-2.5 py-1 bg-white border border-outline-variant/15 hover:border-primary/40 hover:bg-primary/5 text-on-surface-variant/70 hover:text-primary text-[10px] font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer shadow-xs active:scale-[0.98]"
                             onClick={() => {
-                              setGlobalUploadContext({ type: 'vloer', idx: editingVloerRowIdx! });
-                              setGlobalPhotoModalOpen(true);
+                              const originalIdx = bouwkundigRows.indexOf(editingRow);
+                              if (originalIdx !== -1) {
+                                setGlobalUploadContext({ idx: originalIdx, type: 'bouwkundig' });
+                                setGlobalPhotoModalOpen(true);
+                              }
                             }}
                           >
                             <Camera size={11} />
@@ -2242,8 +2099,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                         <div
                           className="border border-dashed border-outline-variant/30 rounded-xl p-6 flex flex-col items-center justify-center text-center bg-gray-50 hover:bg-gray-100/50 transition-colors cursor-pointer"
                           onClick={() => {
-                            setGlobalUploadContext({ type: 'vloer', idx: editingVloerRowIdx! });
-                            setGlobalPhotoModalOpen(true);
+                            const originalIdx = bouwkundigRows.indexOf(editingRow);
+                            if (originalIdx !== -1) {
+                              setGlobalUploadContext({ idx: originalIdx, type: 'bouwkundig' });
+                              setGlobalPhotoModalOpen(true);
+                            }
                           }}
                         >
                           <Camera size={22} className="text-on-surface-variant/30 mb-2" />
@@ -2270,7 +2130,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                     photoUrl: next[0] || undefined
                                   });
                                 }}
-                                className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-red-600 text-white rounded-md opacity-100 lg:opacity-0 lg:group-hover/photo:opacity-100 transition-all cursor-pointer"
+                                className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-red-600 text-white rounded-md opacity-100 transition-all cursor-pointer"
                                 title="Verwijder foto"
                               >
                                 <Trash2 size={10} />
@@ -2293,22 +2153,17 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
 
       {/* Dak Row Editing Modal */}
       {editingDakRowIdx !== null && (() => {
-        const editingRow = bouwkundigRows[editingDakRowIdx as number];
+        const editingRow = bouwkundigRows[editingDakRowIdx];
         if (!editingRow) return null;
 
         const updateField = (field: string, value: any) => {
           const nextRows = bouwkundigRows.map((r, i) => {
             if (i !== editingDakRowIdx) return r;
             let nextRow = { ...r, [field]: value };
-            if (field === 'oppervlakte') {
-              nextRow.breedte = '';
-              nextRow.hoogte = '';
-            } else if (field === 'breedte' || field === 'hoogte') {
+            if (field === 'breedte' || field === 'hoogte') {
               const w = parseFloat(field === 'breedte' ? value : (r.breedte || '0')) || 0;
               const h = parseFloat(field === 'hoogte' ? value : (r.hoogte || '0')) || 0;
-              if (w > 0 && h > 0) {
-                nextRow.oppervlakte = (w * h).toFixed(2);
-              }
+              nextRow.oppervlakte = w > 0 && h > 0 ? (w * h).toFixed(2) : '';
             }
             return nextRow;
           });
@@ -2334,21 +2189,15 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
             const currentKozijnen = data.kozijnen || [];
             const updatedKozijnen = currentKozijnen.map(k => {
               const currentGevels = k.gevel ? k.gevel.split(',').map(s => s.trim()).filter(Boolean) : [];
-              const targets = [editingRow.naam, editingRow.gevel, editingRow.id].filter(Boolean).map(s => s.trim().toLowerCase());
-              const wasLinked = Boolean(targets.some(t => currentGevels.some(g => g.trim().toLowerCase() === t)));
+              const wasLinked = currentGevels.includes(editingRow.naam);
               const shouldBeLinked = tempKozijnLinks[k.id] !== undefined
                 ? tempKozijnLinks[k.id]
                 : wasLinked;
 
               if (shouldBeLinked && !wasLinked) {
-                const target = editingRow.naam || editingRow.gevel || editingRow.id;
-                if (target && !currentGevels.some(g => g.trim().toLowerCase() === target.trim().toLowerCase())) {
-                  currentGevels.push(target);
-                }
-                return { ...k, gevel: currentGevels.join(', ') };
+                return { ...k, gevel: [...currentGevels, editingRow.naam].join(', ') };
               } else if (!shouldBeLinked && wasLinked) {
-                let newGevels = currentGevels.filter(g => !targets.includes(g.trim().toLowerCase()));
-                return { ...k, gevel: newGevels.join(', ') };
+                return { ...k, gevel: currentGevels.filter(g => g !== editingRow.naam).join(', ') };
               }
               return k;
             });
@@ -2471,13 +2320,16 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                 </div>
 
                 <div className="space-y-1">
-                  <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider text-nowrap overflow-hidden text-ellipsis" title={t('kozijn.area') || 'Oppervlakte (m²)'}>{t('kozijn.area') || 'Oppervlakte (m²)'}</label>
+                  <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider text-nowrap overflow-hidden text-ellipsis" title={t('kozijn.areaAutoCalculated') || 'Oppervlakte (m²) — auto berekend'}>{t('kozijn.areaAutoCalculated') || 'Oppervlakte (m²) — auto berekend'}</label>
                   <input
-                    type="number"
-                    step="0.01"
-                    className="input-field font-mono font-bold"
+                    type="text"
+                    className="input-field border border-outline-variant/15 text-on-background font-black font-mono text-center bg-white"
                     value={editingRow.oppervlakte || ''}
-                    onChange={(e) => updateField('oppervlakte', e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const nextRows = bouwkundigRows.map((r, i) => i === editingDakRowIdx ? { ...r, oppervlakte: val } : r);
+                      onChange('bouwkundigRows', nextRows);
+                    }}
                     placeholder="0.00"
                   />
                 </div>
@@ -2511,9 +2363,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                     </span>
                   ) : (
                     kozijnen.map(k => {
-                      const linkedTo = k.gevel ? k.gevel.split(',').map((s: string) => s.trim().toLowerCase()) : [];
-                      const targets = [editingRow.naam, editingRow.gevel, editingRow.id].filter(Boolean).map(s => s.trim().toLowerCase());
-                      const isInitiallyLinked = Boolean(targets.some(t => linkedTo.includes(t)));
+                      const isInitiallyLinked = Boolean(k.gevel === editingRow.naam || (k.gevel && k.gevel.split(',').map(s => s.trim()).includes(editingRow.naam)));
                       const isChecked = tempKozijnLinks[k.id] !== undefined ? Boolean(tempKozijnLinks[k.id]) : isInitiallyLinked;
                       return (
                         <label key={k.id} className="flex items-start gap-2.5 text-xs font-bold text-on-surface-variant/80 cursor-pointer p-1 rounded-lg hover:bg-white transition-colors">
@@ -2553,12 +2403,44 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                           {t('structural.photo') || 'Foto'} {allPhotos.length > 0 ? `(${allPhotos.length})` : ''}
                         </label>
                         <div>
+                          <input
+                            type="file"
+                            id="modal-dak-photo-upload-multi"
+                            className="hidden"
+                            accept="image/*"
+                            multiple
+                            onChange={(e) => {
+                              const files = Array.from(e.target.files || []);
+                              if (files.length === 0) return;
+
+                              let loaded = 0;
+                              const newPhotos: string[] = [];
+                              files.forEach((file) => {
+                                const reader = new FileReader();
+                                reader.onload = (re) => {
+                                  newPhotos.push(re.target?.result as string);
+                                  loaded++;
+                                  if (loaded === files.length) {
+                                    const currentPhotos = editingRow.photos || [];
+                                    if (editingRow.photoUrl && !currentPhotos.includes(editingRow.photoUrl)) currentPhotos.push(editingRow.photoUrl);
+                                    const merged = [...currentPhotos, ...newPhotos];
+                                    updateFields({ photos: merged, photoUrl: merged[0] });
+                                  }
+                                };
+                                reader.readAsDataURL(file);
+                              });
+                              e.target.value = '';
+                            }}
+                          />
                           <button
                             type="button"
                             className="flex items-center gap-1 px-2.5 py-1 bg-white border border-outline-variant/15 hover:border-primary/40 hover:bg-primary/5 text-on-surface-variant/70 hover:text-primary text-[10px] font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer shadow-xs active:scale-[0.98]"
                             onClick={() => {
-                              setGlobalUploadContext({ type: 'dak', idx: editingDakRowIdx! });
-                              setGlobalPhotoModalOpen(true);
+                              const originalIdx = bouwkundigRows.indexOf(editingRow);
+                              if (originalIdx !== -1) {
+                                setGlobalUploadContext({ idx: originalIdx, type: 'bouwkundig' });
+                                setGlobalPhotoModalOpen(true);
+                              }
                             }}
                           >
                             <Camera size={11} />
@@ -2571,13 +2453,16 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                         <div
                           className="border border-dashed border-outline-variant/30 rounded-xl p-6 flex flex-col items-center justify-center text-center bg-gray-50 hover:bg-gray-100/50 transition-colors cursor-pointer"
                           onClick={() => {
-                            setGlobalUploadContext({ type: 'dak', idx: editingDakRowIdx! });
-                            setGlobalPhotoModalOpen(true);
+                            const originalIdx = bouwkundigRows.indexOf(editingRow);
+                            if (originalIdx !== -1) {
+                              setGlobalUploadContext({ idx: originalIdx, type: 'bouwkundig' });
+                              setGlobalPhotoModalOpen(true);
+                            }
                           }}
                         >
                           <Camera size={22} className="text-on-surface-variant/30 mb-2" />
                           <p className="text-[10px] text-on-surface-variant/50 font-medium">Klik om foto's toe te voegen</p>
-                          <p className="text-[9px] text-on-surface-variant/35 mt-0.5">Meerdere foto's tegelijk selecteren mogelijk</p>
+                          <p className="text-[9px] text-on-surface-variant/35 mt-0.5">Meerdere photo's tegelijk selecteren mogelijk</p>
                         </div>
                       ) : (
                         <div className="grid grid-cols-3 gap-2">
@@ -2599,7 +2484,7 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
                                     photoUrl: next[0] || undefined
                                   });
                                 }}
-                                className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-red-600 text-white rounded-md opacity-100 lg:opacity-0 lg:group-hover/photo:opacity-100 transition-all cursor-pointer"
+                                className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-red-600 text-white rounded-md opacity-100 transition-all cursor-pointer"
                                 title="Verwijder foto"
                               >
                                 <Trash2 size={10} />
@@ -2619,46 +2504,6 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
           </AppModal>
         );
       })()}
-      </>
-      )}
-
-      <BouwkundigEditModal
-        isOpen={isBouwkundigModalOpen}
-        onClose={() => {
-          setIsBouwkundigModalOpen(false);
-          setEditingBouwkundigRow(null);
-          setEditingBouwkundigIndex(null);
-        }}
-        onSave={(updatedRow) => {
-          if (editingBouwkundigIndex !== null) {
-            const nextRows = [...bouwkundigRows];
-            nextRows[editingBouwkundigIndex] = updatedRow;
-            onChange('bouwkundigRows', nextRows);
-            
-            const newFlags = { ...((data.installations as any)?.flags || {}) };
-            const flagKey = `bouwkundig_${editingBouwkundigIndex}`;
-            if (updatedRow.flag) newFlags[flagKey] = updatedRow.flag;
-            else delete newFlags[flagKey];
-            onChange('installations.flags', newFlags);
-          } else {
-            onChange('bouwkundigRows', [...bouwkundigRows, updatedRow]);
-            
-            const newFlags = { ...((data.installations as any)?.flags || {}) };
-            const flagKey = `bouwkundig_${bouwkundigRows.length}`;
-            if (updatedRow.flag) newFlags[flagKey] = updatedRow.flag;
-            else delete newFlags[flagKey];
-            onChange('installations.flags', newFlags);
-          }
-          setIsBouwkundigModalOpen(false);
-          setEditingBouwkundigRow(null);
-          setEditingBouwkundigIndex(null);
-        }}
-        initialRow={editingBouwkundigRow}
-        data={data}
-        onChangeData={onChange}
-        flagKey={editingBouwkundigIndex !== null ? `bouwkundig_${editingBouwkundigIndex}` : undefined}
-        onFlagChange={setFieldFlag}
-      />
 
       {/* Overstek Row Editing Modal */}
       {editingOverstekRowIdx !== null && (() => {
@@ -2893,8 +2738,11 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
               <div className="bg-white border border-outline-variant/10 p-4 rounded-xl space-y-2 text-left">
                 <label className="block text-[10px] font-bold uppercase text-on-surface-variant/50 tracking-wider">{t('structural.flagStatus') || 'FLAG / STATUS'}</label>
                 <AppFlagPicker
-                  value={flags[`overstek_${editingOverstekRowIdx}`]}
-                  onChange={(val) => setFlags(prev => ({ ...prev, [`overstek_${editingOverstekRowIdx}`]: val }))}
+                  value={editingRow.field_flags || flags[`overstek_${editingOverstekRowIdx}`]}
+                  onChange={(val) => {
+                    updateField('field_flags', val || undefined);
+                    setFlags(prev => ({ ...prev, [`overstek_${editingOverstekRowIdx}`]: val || null }));
+                  }}
                 />
               </div>
             </div>
@@ -2912,108 +2760,132 @@ const GeometryView: React.FC<GeometryViewProps> = ({ data, onChange, forcedTab, 
         onNext={() => setLightboxIndex(i => (i + 1) % lightboxPhotos.length)}
         zIndexClassName="z-[99999]"
       />
-      
+
+      {/* Global Photo Selector Modal */}
       <GlobalPhotoSelectorModal
         isOpen={globalPhotoModalOpen}
-        categoryName={(() => {
-          if (globalUploadContext) {
-            const { type, idx } = globalUploadContext;
-            if (type === 'kozijn') {
-              const row = kozijnenLibrary[idx];
-              if (row?.naam) return row.naam;
-            } else if (type === 'gevel' || type === 'vloer' || type === 'dak' || type === 'direct') {
-              const currentTabRows = bouwkundigRows.filter(row => {
-                if (activeTab === 'bouwkundig-gevel') return row.type === 'Gevel';
-                if (activeTab === 'bouwkundig-vloer') return row.type === 'Vloer';
-                if (activeTab === 'bouwkundig-dak') return row.type === 'Dak';
-                return true;
-              });
-              const row = type === 'direct' ? currentTabRows[idx] : bouwkundigRows[idx];
-              if (row?.naam || row?.gevel) return row.naam || row.gevel;
-            }
-          }
-          const tabStr = activeTab as string;
-          if (tabStr === 'bouwkundig-gevel') return 'Gevel';
-          if (tabStr === 'bouwkundig-vloer') return 'Vloer';
-          if (tabStr === 'bouwkundig-dak') return 'Dak';
-          if (tabStr === 'geometry-kozijn' || tabStr === 'library') return 'Kozijn & Glas';
-          if (tabStr === 'geometry-overstek' || tabStr === 'overstek') return 'Overstek';
-          return 'Bouwkundig';
-        })()}
         onClose={() => setGlobalPhotoModalOpen(false)}
-        data={data}
+        data={data!}
+        title="Media Bibliotheek (Bouwkundig)"
+        photoCategory={undefined}
         initialPhotoUrls={(() => {
           if (!globalUploadContext) return [];
-          const { type, idx } = globalUploadContext;
-          if (type === 'kozijn') {
-            const rowToUpdate = kozijnenLibrary[idx];
-            if (!rowToUpdate) return [];
-            return rowToUpdate.photos || [];
-          } else if (type === 'gevel' || type === 'vloer' || type === 'dak' || type === 'direct') {
-            const currentTabRows = bouwkundigRows.filter(row => {
-              if (activeTab === 'bouwkundig-gevel') return row.type === 'Gevel';
-              if (activeTab === 'bouwkundig-vloer') return row.type === 'Vloer';
-              if (activeTab === 'bouwkundig-dak') return row.type === 'Dak';
-              return true;
-            });
-            const rowToUpdate = type === 'direct' ? currentTabRows[idx] : bouwkundigRows[idx];
-            if (!rowToUpdate) return [];
-            return rowToUpdate.photos || [];
+          const { idx, type } = globalUploadContext;
+          if (type === 'bouwkundig') {
+            const row = bouwkundigRows[idx];
+            return row ? [...(row.photos || []), ...(row.photoUrl ? [row.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i) : [];
+          } else if (type === 'kozijn') {
+            const row = kozijnenLibrary[idx];
+            return row ? [...(row.photos || []), ...(row.photoUrl ? [row.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i) : [];
           }
           return [];
         })()}
-        onSelect={(dataUrls) => {
+        onSelect={async (photoUrls) => {
           if (!globalUploadContext) return;
-          const { type, idx } = globalUploadContext;
-          const newPhotos = dataUrls;
+          const { idx, type } = globalUploadContext;
+          const newPhotos = photoUrls || [];
+          const newPhotoUrl = newPhotos.length > 0 ? newPhotos[0] : '';
 
-          if (type === 'kozijn') {
-            const rowToUpdate = kozijnenLibrary[idx];
-            if (!rowToUpdate) return;
-            const updatedRow = { ...rowToUpdate, photos: newPhotos, photoUrl: newPhotos[0] || null };
-            const nextRows = kozijnenLibrary.map((r, i) => i === idx ? updatedRow : r);
-            onChange('kozijnenLibrary', nextRows);
-            
-            const list = data.kozijnen || [];
-            const updatedKozijnen = list.map((kItem: any) => {
-              if ((kItem.id && kItem.id === rowToUpdate.id) || (kItem.naam && kItem.naam === rowToUpdate.naam)) {
-                return {
-                  ...kItem,
-                  photos: newPhotos,
-                  photoUrl: newPhotos[0] || null
-                };
+          if (type === 'bouwkundig') {
+            const rowToUpdate = bouwkundigRows[idx];
+            if (rowToUpdate) {
+              const updatedRow = { ...rowToUpdate, photos: newPhotos, photoUrl: newPhotoUrl };
+              
+              if (rowToUpdate.constructieId) {
+                const currentPhotosList = [...(rowToUpdate.photos || []), ...(rowToUpdate.photoUrl ? [rowToUpdate.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i);
+                const newlySelected = newPhotos.filter(url => !currentPhotosList.includes(url));
+                const unselected = currentPhotosList.filter(url => !newPhotos.includes(url));
+
+                await Promise.all([
+                  ...newlySelected.map(async (url) => {
+                    const photoObj = data.photos?.find(p => getPhotoDisplayUrl(p.file_url || p.url) === url);
+                    if (photoObj) {
+                      await apiRequest(`/api/photos/${photoObj.id}/link`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ scope: 'structural', category: rowToUpdate.type, constructie_id: rowToUpdate.constructieId })
+                      }).catch(console.error);
+                    }
+                  }),
+                  ...unselected.map(async (url) => {
+                    const photoObj = data.photos?.find(p => getPhotoDisplayUrl(p.file_url || p.url) === url);
+                    if (photoObj) {
+                      await apiRequest(`/api/photos/${photoObj.id}/link`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ scope: '', category: '', constructie_id: '' })
+                      }).catch(console.error);
+                    }
+                  })
+                ]);
               }
-              return kItem;
-            });
-            if (updatedKozijnen.length > 0) {
-              onChange('kozijnen', updatedKozijnen as any);
-            }
-          } else if (type === 'direct') {
-            const currentTabRows = bouwkundigRows.filter(row => {
-              if (activeTab === 'bouwkundig-gevel') return row.type === 'Gevel';
-              if (activeTab === 'bouwkundig-vloer') return row.type === 'Vloer';
-              if (activeTab === 'bouwkundig-dak') return row.type === 'Dak';
-              return true;
-            });
-            const rowToUpdate = currentTabRows[idx];
-            if (!rowToUpdate) return;
-            const originalIdx = bouwkundigRows.indexOf(rowToUpdate);
-            if (originalIdx !== -1) {
-              const updatedRow = { ...rowToUpdate, photos: newPhotos, photoUrl: newPhotos[0] || null };
-              const nextRows = bouwkundigRows.map((r, i) => i === originalIdx ? updatedRow : r);
+
+              const nextRows = bouwkundigRows.map((r, i) => i === idx ? updatedRow : r);
               onChange('bouwkundigRows', nextRows);
             }
-          } else if (type === 'gevel' || type === 'vloer' || type === 'dak') {
-            const rowToUpdate = bouwkundigRows[idx];
-            if (!rowToUpdate) return;
-            const updatedRow = { ...rowToUpdate, photos: newPhotos, photoUrl: newPhotos[0] || null };
-            const nextRows = bouwkundigRows.map((r, i) => i === idx ? updatedRow : r);
-            onChange('bouwkundigRows', nextRows);
+          } else if (type === 'kozijn') {
+            const rowToUpdate = kozijnenLibrary[idx];
+            if (rowToUpdate) {
+              const updatedRow = { ...rowToUpdate, photos: newPhotos, photoUrl: newPhotoUrl };
+              const nextRows = kozijnenLibrary.map((r, i) => i === idx ? updatedRow : r);
+              onChange('kozijnenLibrary', nextRows);
+            }
           }
+          setGlobalPhotoModalOpen(false);
         }}
         onUpload={handleGlobalUploadAction}
       />
-      <input type="file" multiple accept="image/*" className="hidden" ref={globalFileInputRef} onChange={handleFileUpload} />
+      <input
+        type="file"
+        ref={globalFileInputRef}
+        multiple
+        accept="image/*"
+        className="hidden"
+        onChange={async (e) => {
+          const files = Array.from(e.target.files || []);
+          if (files.length === 0 || !globalUploadContext) return;
+          const { idx, type } = globalUploadContext;
+          
+          let targetPhotos: string[] = [];
+          const activeRow = type === 'bouwkundig' ? bouwkundigRows[idx] : kozijnenLibrary[idx];
+          if (activeRow) {
+            targetPhotos = [...(activeRow.photos || []), ...(activeRow.photoUrl ? [activeRow.photoUrl] : [])].filter((p, i, arr) => p && arr.indexOf(p) === i);
+          }
+          
+          const uploadPromises = files.map(async (file) => {
+            try {
+              const formData = new FormData();
+              formData.append('file', file);
+              formData.append('scope', 'structural');
+              formData.append('category', type === 'bouwkundig' ? (activeRow?.type || 'Bouwkundig') : 'Kozijn');
+              if (type === 'bouwkundig' && activeRow && (activeRow as any).constructieId) {
+                formData.append('constructie_id', (activeRow as any).constructieId);
+              }
+              const response = await apiRequest(`/api/audits/${data!.id}/photos`, {
+                method: 'POST',
+                body: formData
+              });
+              return response?.file_url ? getPhotoDisplayUrl(response.file_url) : null;
+            } catch (err) {
+              console.error('Upload failed:', err);
+              return null;
+            }
+          });
+          
+          const uploadedUrls = (await Promise.all(uploadPromises)).filter(Boolean) as string[];
+          const merged = [...targetPhotos, ...uploadedUrls];
+          if (type === 'bouwkundig') {
+            const updatedRow = { ...bouwkundigRows[idx], photos: merged, photoUrl: merged[0] };
+            const nextRows = bouwkundigRows.map((r, i) => i === idx ? updatedRow : r);
+            onChange('bouwkundigRows', nextRows);
+          } else if (type === 'kozijn') {
+            const updatedRow = { ...kozijnenLibrary[idx], photos: merged, photoUrl: merged[0] };
+            const nextRows = kozijnenLibrary.map((r, i) => i === idx ? updatedRow : r);
+            onChange('kozijnenLibrary', nextRows);
+          }
+          e.target.value = '';
+        }}
+      />
     </div>
   );
 };

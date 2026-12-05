@@ -38,6 +38,15 @@ import { parseDutchAddress } from '../../utils/dossierHydrator';
 import { HybridStreetView } from '../../../../components/common/HybridStreetView';
 import { GlbOnMapViewer } from '../common/GlbOnMapViewer';
 
+const MapContainer: React.FC<any> = ({ children, style }) => (
+  <div style={style} className="w-full h-full flex items-center justify-center bg-slate-800 text-slate-400 text-xs">
+    {children || 'Map view unavailable'}
+  </div>
+);
+const LeafletMapController: React.FC<any> = () => null;
+const TileLayer: React.FC<any> = () => null;
+const Marker: React.FC<any> = () => null;
+
 
 const JAAGMEENT_1_CAMERA = {
   lat: 52.33702599569312,

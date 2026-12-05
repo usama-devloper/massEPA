@@ -3,6 +3,12 @@ import { MapPin, Maximize2, Save, X, Check, Compass, RotateCcw, RotateCw } from 
 import { useLanguage } from '../../context/LanguageContext';
 import { resolvePropertyMapPresentation } from '../../utils/propertyMap';
 
+declare global {
+  interface Window {
+    google?: any;
+  }
+}
+
 const GOOGLE_MAPS_API_KEY = "AIzaSyDDmn40fnqUeFhv-nd53z5T413Jk69Hfyk";
 
 

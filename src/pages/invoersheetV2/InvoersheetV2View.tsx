@@ -380,7 +380,7 @@ export const InvoersheetV2View: React.FC<InvoersheetV2ViewProps> = ({ inspection
       const newD = {
         ...prev,
         generalDetails: prev.generalDetails ? { ...prev.generalDetails, [field]: value } : {
-          bouwfase: '', opnametype: '', gebouwtype: '', subtype: '', daktype: '', ligging: '', gebouwhoogte: '', [field]: value
+          bouwfase: '', opnametype: '', gebouwtype: '', subtype: '', daktypeLigging: '', daktype: '', ligging: '', gebouwhoogte: '', [field]: value
         }
       };
       persistDossierLocal(newD);
@@ -414,7 +414,17 @@ export const InvoersheetV2View: React.FC<InvoersheetV2ViewProps> = ({ inspection
     setDossier((prev) => {
       const newD = {
         ...prev,
-        technicalDetails: prev.technicalDetails ? { ...prev.technicalDetails, [field]: value } : { [field]: value }
+        technicalDetails: prev.technicalDetails
+          ? { ...prev.technicalDetails, [field]: value }
+          : {
+              vloerConstructie: '',
+              wandConstructie: '',
+              leidingdoorvoeren: '',
+              aantal: '',
+              avr: '',
+              gbo1: { l: '', w: '', a: '' },
+              [field]: value,
+            }
       };
       persistDossierLocal(newD);
       return newD;

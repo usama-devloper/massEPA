@@ -10,6 +10,27 @@ export const INSTALLATIE_SECTION_IDS: InstallatieSectionId[] = [
   'cooling',
 ];
 
+export const VENTILATION_OPWEKKER_OPTIONS = [
+  'BUVA BOXSTREAM 2',
+  'ClimaRad Classic Solution',
+  'ClimaRad Maxibox',
+  'Duco RoofFan',
+  'ITHO CVE ECOFAN 2 PE',
+  'ORCON MVP 3W',
+  'ORCON MVS 7 14',
+  'ORCON MVS 15P',
+  'ORCON MVS 15 RHB CO2',
+  'ORCON MVS-10RH CO2',
+  'ORCON MVS-15RH CO2B',
+  'STORK CMF E P RFZ',
+  'STORK RPM 19/24 P',
+  'STORK RPV 17',
+  'ZEHNDER Comfofan Silent R',
+  'Zehnder MX110',
+  'Zehnder MXD 210 D ZMV',
+  'Anders',
+];
+
 export interface InstallatieData {
   /** Ticked sections — only these show questions (default none). */
   selectedSections: InstallatieSectionId[];
@@ -43,6 +64,7 @@ export interface InstallatieData {
   solarPanelCount: string;
   solarTiltAngle: string;
   solarIntegration: string;
+  solarBrandAndType?: string;
   
   // Cooling
   activeCooling: boolean | null;
@@ -52,6 +74,8 @@ export interface InstallatieData {
   otherCoolingRoom: string;
   coolingGeneratorType: string;
   coolingEmissionSystem: string;
+  coolingBrandAndType?: string;
+  coolingYearBuilt?: string;
 }
 
 const LS_INSTALLATIE = 'massEPA_installatie_v1';
@@ -86,6 +110,7 @@ const defaultData: InstallatieData = {
   solarPanelCount: '',
   solarTiltAngle: '',
   solarIntegration: 'Hoog geventileerd',
+  solarBrandAndType: '',
   
   // Cooling
   activeCooling: null,
@@ -93,6 +118,8 @@ const defaultData: InstallatieData = {
   otherCoolingRoom: '',
   coolingGeneratorType: '',
   coolingEmissionSystem: '',
+  coolingBrandAndType: '',
+  coolingYearBuilt: '',
 };
 
 function normalizeSelectedSections(value: unknown): InstallatieSectionId[] {
