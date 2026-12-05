@@ -1,0 +1,59 @@
+Created At: 2026-07-17T11:55:05Z
+Completed At: 2026-07-17T11:55:05Z
+File Path: `file:///m:/mEPA/mEpaAdmin/src/views/WoningDossierView.tsx`
+Total Lines: 784
+Total Bytes: 39500
+Showing lines 650 to 700
+The following code has been modified to include a line number before every line, in the format: <line_number>: <original_line>. Please note that any changes targeting the original code should remove the line number, colon, and leading space.
+650:                                   >
+651:                                     <Upload size={10} /> {item.photoUrl ? t('woningdossier.changePhoto') : t('woningdossier.linkPhoto')}
+652:                                   </button>
+653:                                   {item.photoUrl && (
+654:                                     <div className="flex items-center gap-0.5 w-16 h-4 rounded overflow-hidden bg-gray-100 border border-gray-200 shadow-xs">
+655:                                       <button
+656:                                         type="button"
+657:                                         onClick={() => handlePhotoFlagChange(item.id, getPhotoFlag(item) === 'critical' ? null : 'critical')}
+658:                                         className={`flex-1 h-full cursor-pointer transition-all duration-150 ${getPhotoFlag(item) === 'critical' ? 'bg-red-600' : 'bg-red-200/30 hover:bg-red-200/60'}`}
+659:                                         title="Critical (Red)"
+660:                                       />
+661:                                       <button
+662:                                         type="button"
+663:                                         onClick={() => handlePhotoFlagChange(item.id, getPhotoFlag(item) === 'moderate' ? null : 'moderate')}
+664:                                         className={`flex-1 h-full cursor-pointer transition-all duration-150 ${getPhotoFlag(item) === 'moderate' ? 'bg-amber-500' : 'bg-amber-250/30 hover:bg-amber-250/60'}`}
+665:                                         title="Moderate (Orange)"
+666:                                       />
+667:                                       <button
+668:                                         type="button"
+669:                                         onClick={() => handlePhotoFlagChange(item.id, getPhotoFlag(item) === 'confirmed' ? null : 'confirmed')}
+670:                                         className={`flex-1 h-full cursor-pointer transition-all duration-150 ${getPhotoFlag(item) === 'confirmed' ? 'bg-green-600' : 'bg-green-200/30 hover:bg-green-200/60'}`}
+671:                                         title="Confirmed (Green)"
+672:                                       />
+673:                                     </div>
+674:                                   )}
+675:                                 </div>
+676:                               </div>
+677:                             </div>
+678:                           </div>
+679:                         ))}
+680:                       </div>
+681:                     </div>
+682:                   </div>
+683:                 ) : ['tekeningen', 'installatie', 'constructie'].includes(selectedCategory.id) ? (
+684:                   <div className="space-y-4">
+685:                     {(selectedCategory.id === 'tekeningen' ? [
+686:                       { id: 'epa', title: t('woningdossier.epaGevels'), description: t('woningdossier.epaGevelsDesc') },
+687:                       { id: 'thermisch', title: t('woningdossier.thermischDoc'), description: t('woningdossier.thermischDocDesc') }
+688:                     ] : selectedCategory.id === 'installatie' ? [
+689:                       { id: 'verwarming', title: t('woningdossier.verwarmingTapwater'), description: t('woningdossier.verwarmingTapwaterDesc') },
+690:                       { id: 'koeling', title: t('woningdossier.koeling'), description: t('woningdossier.koelingDesc') },
+691:                       { id: 'ventilatie', title: t('woningdossier.ventilatie'), description: t('woningdossier.ventilatieDesc') },
+692:                       { id: 'zonne', title: t('woningdossier.zonnePanelen'), description: t('woningdossier.zonnePanelenDesc') }
+693:                     ] : [
+694:                       { id: 'deur', title: t('woningdossier.deur'), description: t('woningdossier.deurDesc') },
+695:                       { id: 'glas-paneel', title: t('woningdossier.glasPaneel'), description: t('woningdossier.glasPaneelDesc') },
+696:                       { id: 'gevel', title: t('woningdossier.gevel'), description: t('woningdossier.gevelDesc') },
+697:                       { id: 'vloer', title: t('woningdossier.vloer'), description: t('woningdossier.vloerDesc') },
+698:                       { id: 'dak', title: t('woningdossier.dak'), description: t('woningdossier.dakDesc') }
+699:                     ]).map((item) => {
+700:                       const isFileUploaded = !!uploadedFiles[item.id];
+The above content does NOT show the entire file contents. If you need to view any lines of the file which were not shown to complete your task, call this tool again to view those lines.

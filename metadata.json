@@ -1,0 +1,6 @@
+{
+  "name": "MassEPA",
+  "description": "Professional housing inspection and technical specification management system for environmental and construction assessments.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

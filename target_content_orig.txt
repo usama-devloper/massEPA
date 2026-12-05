@@ -1,0 +1,224 @@
+                 {selectedCategory.id === 'fotos' ? (
+                  <div className="space-y-6">
+                    <div className="bg-blue-50 border border-blue-200/65 rounded-sm p-4 flex gap-3">
+                      <AlertCircle className="text-blue-600 shrink-0 mt-0.5" size={16} />
+                      <div>
+                        <h4 className="text-xs font-bold text-blue-900 uppercase tracking-wider">{t('woningdossier.constructionPhotos')}</h4>
+                        <p className="text-[11px] text-blue-700 mt-1 leading-relaxed">
+                          {t('woningdossier.constructionPhotosDesc')}
+                        </p>
+                      </div>
+                    </div>
+ 
+                    {/* Quick General Tagged Upload */}
+                    <div className="bg-white border border-gray-250 p-4 rounded-sm shadow-xs">
+                      <h3 className="text-xs font-bold text-gray-800 uppercase tracking-wider flex items-center gap-1.5 mb-2">
+                        <Upload size={13} className="text-primary" /> {t('woningdossier.uploadAndTag')}
+                      </h3>
+                      <div className="space-y-3">
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-gray-500 mb-1">
+                            {t('woningdossier.selectDestination')}
+                          </label>
+                          <select 
+                            id="quick-element-tagger"
+                            className="w-full text-xs border border-gray-200 rounded-sm focus:ring-1 focus:ring-primary p-2 bg-gray-50"
+                            defaultValue=""
+                          >
+                            <option value="" disabled>{t('woningdossier.chooseElement')}</option>
+                            {eligibleConstructies.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                [{c.type}] {c.naam}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-gray-500 mb-1">
+                            {t('woningdossier.uploadPhotoFile')}
+                          </label>
+                          <input 
+                            type="file"
+                            id="drawer-bulk-img-uploader"
+                            className="hidden"
+                            accept="image/*"
+                            onChange={(e) => {
+                              const selectEl = document.getElementById('quick-element-tagger') as HTMLSelectElement;
+                              const targetId = selectEl?.value;
+                              if (!targetId) {
+                                alert(t('woningdossier.selectElementFirstAlert'));
+                                e.target.value = '';
+                                return;
+                              }
+                              const file = e.target.files?.[0];
+                              if (file && onConstructieChange) {
+                                const reader = new FileReader();
+                                reader.onload = (re) => {
+                                  const dataUrl = re.target?.result as string;
+                                  const selectedElem = eligibleConstructies.find(r => r.id === targetId);
+                                  const updated = (data.constructies || []).map(r => {
+                                    if (r.id === targetId) {
+                                      return {
+                                        ...r,
+                                        photoUrl: dataUrl,
+                                        photoTag: `[${r.type}] ${r.naam}`
+                                      };
+                                    }
+                                    return r;
+                                  });
+                                  onConstructieChange(updated);
+                                  selectEl.value = ''; // reset selection
+                                  e.target.value = ''; // reset file picker
+                                };
+                                reader.readAsDataURL(file);
+                              }
+                            }}
+                          />
+                           <button 
+                             type="button"
+                             onClick={() => {
+                               const selectEl = document.getElementById('quick-element-tagger') as HTMLSelectElement;
+                               const targetId = selectEl?.value;
+                               if (!targetId) {
+                                 alert(t('woningdossier.selectElementFirstAlert'));
+                                 return;
+                               }
+                               document.getElementById('drawer-bulk-img-uploader')?.click();
+                             }}
+                             className="w-full py-2.5 bg-gray-50 hover:bg-primary/5 hover:border-primary/50 text-gray-700 hover:text-primary font-bold border border-gray-300 border-dashed rounded-sm text-xs transition-all flex items-center justify-center gap-2"
+                           >
+                             <Image size={15} /> {t('woningdossier.selectAndUpload')}
+                           </button>
+                        </div>
+                      </div>
+                    </div>
+ 
+                    {/* Interactive List */}
+                    <div className="space-y-3">
+                      <h3 className="text-xs font-bold text-gray-700 uppercase tracking-widest">
+                        {t('woningdossier.photosPerElement', { count: eligibleConstructies.length })}
+                      </h3>
+                      <div className="space-y-3">
+                        {eligibleConstructies.map((item) => (
+                          <div key={item.id} className="bg-white border border-gray-200 rounded-sm p-4 hover:shadow-xs transition-shadow flex items-start gap-4">
+                            {/* Left: Picture wrapper */}
+                            <div className="w-20 h-20 bg-gray-100 border border-gray-200 flex-shrink-0 rounded-xs overflow-hidden relative flex items-center justify-center group/img">
+                              {item.photoUrl ? (
+                                <>
+                                  <img src={item.photoUrl} alt={item.naam} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center">
+                                    <button 
+                                      onClick={() => {
+                                        if (onConstructieChange) {
+                                          onConstructieChange((data.constructies || []).map(r => r.id === item.id ? { ...r, photoUrl: undefined, photoTag: undefined } : r));
+                                        }
+                                      }}
+                                      className="p-1 bg-white hover:bg-red-50 text-red-500 rounded-full shadow-md"
+                                      title={t('woningdossier.removePhoto')}
+                                    >
+                                      <Trash2 size={12} />
+                                    </button>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className="text-center p-2 text-gray-400">
+                                  <Image size={24} className="mx-auto mb-1 opacity-50" />
+                                  <span className="text-[9px] block">{t('structural.noPhoto')}</span>
+                                </div>
+                              )}
+                            </div>
+ 
+                            {/* Center-right: Details */}
+                            <div className="flex-1 flex flex-col justify-between h-auto min-h-[80px]">
+                              <div>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className={`px-1.5 py-0.5 rounded-sm text-[8px] font-bold uppercase tracking-wider border ${
+                                    item.type === 'Deur' ? 'bg-orange-50 border-orange-200 text-orange-700' :
+                                    item.type === 'Raam' ? 'bg-blue-50 border-blue-200 text-blue-700' :
+                                    item.type === 'Paneel' ? 'bg-purple-50 border-purple-200 text-purple-700' :
+                                    item.type === 'Gevel' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' :
+                                    item.type === 'Vloer' ? 'bg-cyan-50 border-cyan-200 text-cyan-700' :
+                                    'bg-pink-50 border-pink-200 text-pink-700'
+                                  }`}>
+                                    {item.type}
+                                  </span>
+                                  {item.photoUrl && (
+                                    <span className="bg-emerald-50 text-emerald-700 text-[8px] font-bold border border-emerald-200 px-1.5 py-0.5 rounded-sm">
+                                      {t('woningdossier.tagged')}
+                                    </span>
+                                  )}
+                                </div>
+                                <h4 className="text-xs font-bold text-gray-900 mt-1 leading-tight">{item.naam}</h4>
+                                {item.photoTag && (
+                                  <div className="mt-1.5 bg-gray-50 border border-gray-150 px-2 py-0.5 text-[9px] text-gray-600 font-serif italic rounded-sm w-fit">
+                                    Tag: {item.photoTag}
+                                  </div>
+                                )}
+                              </div>
+ 
+                              <div className="mt-2 text-left">
+                                <input 
+                                  type="file" 
+                                  id={`file-indirect-${item.id}`} 
+                                  className="hidden" 
+                                  accept="image/*"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file && onConstructieChange) {
+                                      const reader = new FileReader();
+                                      reader.onload = (re) => {
+                                        const dataUrl = re.target?.result as string;
+                                        const updated = (data.constructies || []).map(r => {
+                                          if (r.id === item.id) {
+                                            return {
+                                              ...r,
+                                              photoUrl: dataUrl,
+                                              photoTag: `[${r.type}] ${r.naam}`
+                                            };
+                                          }
+                                          return r;
+                                        });
+                                        onConstructieChange(updated);
+                                        e.target.value = '';
+                                      };
+                                      reader.readAsDataURL(file);
+                                    }
+                                  }}
+                                />
+                                <div className="flex items-center gap-2">
+                                  <button 
+                                    onClick={() => document.getElementById(`file-indirect-${item.id}`)?.click()}
+                                    className="inline-flex items-center gap-1 px-2 py-1 bg-primary/10 border border-primary/20 text-primary hover:bg-primary/20 text-[9px] font-bold rounded-xs transition-colors cursor-pointer"
+                                  >
+                                    <Upload size={10} /> {item.photoUrl ? t('woningdossier.changePhoto') : t('woningdossier.linkPhoto')}
+                                  </button>
+                                  {item.photoUrl && (
+                                    <div className="flex items-center gap-0.5 w-16 h-4 rounded overflow-hidden bg-gray-100 border border-gray-200 shadow-xs">
+                                      <button
+                                        type="button"
+                                        onClick={() => handlePhotoFlagChange(item.id, getPhotoFlag(item) === 'critical' ? null : 'critical')}
+                                        className={`flex-1 h-full cursor-pointer transition-all duration-150 ${getPhotoFlag(item) === 'critical' ? 'bg-red-600' : 'bg-red-200/30 hover:bg-red-200/60'}`}
+                                        title="Critical (Red)"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => handlePhotoFlagChange(item.id, getPhotoFlag(item) === 'moderate' ? null : 'moderate')}
+                                        className={`flex-1 h-full cursor-pointer transition-all duration-150 ${getPhotoFlag(item) === 'moderate' ? 'bg-amber-500' : 'bg-amber-250/30 hover:bg-amber-250/60'}`}
+                                        title="Moderate (Orange)"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => handlePhotoFlagChange(item.id, getPhotoFlag(item) === 'confirmed' ? null : 'confirmed')}
+                                        className={`flex-1 h-full cursor-pointer transition-all duration-150 ${getPhotoFlag(item) === 'confirmed' ? 'bg-green-600' : 'bg-green-200/30 hover:bg-green-200/60'}`}
+                                        title="Confirmed (Green)"
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
